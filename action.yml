@@ -1,6 +1,8 @@
 name: "AI Issue Helper"
 description: "Universal AI assistant for GitHub Issues (clarifying questions, architecture)."
-
+branding:
+  icon: "layers"
+  color: "orange"
 inputs:
   provider:
     description: "LLM provider: deepseek | openai | claude | openai_compatible (aliases: deepseak, chatgpt, cloud, openapi)"
