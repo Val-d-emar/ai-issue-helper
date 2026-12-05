@@ -1,5 +1,5 @@
 name: "AI Issue Helper"
-description: "Universal AI assistant for GitHub Issues (clarifying questions, architecture alignment, subtask decomposition) via bash, gh, jq."
+description: "Universal AI assistant for GitHub Issues (clarifying questions, architecture)."
 
 inputs:
   provider:
