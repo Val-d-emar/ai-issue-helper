@@ -147,6 +147,7 @@ MOCK_CURL_REQ="${TMP_DIR}/curl_req.json"
 MOCK_CURL_HEADERS="${TMP_DIR}/curl_headers.txt"
 MOCK_CURL_URL="${TMP_DIR}/curl_url.txt"
 MOCK_HTTP_CODE="200"
+MOCK_EMPTY_WITH_USAGE="false"
 
 curl() {
   local out_file="" req_src="" url=""
@@ -168,7 +169,9 @@ curl() {
     cp "$req_src" "$MOCK_CURL_REQ"
   fi
 
-  if [[ "$url" == *"/v1/messages"* ]]; then
+  if [[ "${MOCK_EMPTY_WITH_USAGE}" == "true" ]]; then
+    printf '{"choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"prompt_tokens":10,"completion_tokens":4096,"completion_tokens_details":{"reasoning_tokens":4096}}}' > "$out_file"
+  elif [[ "$url" == *"/v1/messages"* ]]; then
     printf '{"stop_reason":"end_turn","content":[{"type":"text","text":"Ответ Claude"}]}' > "$out_file"
   else
     printf '{"choices":[{"finish_reason":"stop","message":{"content":"Ответ OpenAI/DeepSeek"}}]}' > "$out_file"
@@ -188,6 +191,37 @@ assert_eq "OpenAI: temperature отсутствует в JSON" "null" "$(jq -r '
 
 MOCK_HTTP_CODE="500"
 assert_rc "Ошибка HTTP 500 возвращает код 1" 1 call_llm_provider "deepseek" "fake-key" "" "" "sys" "usr" 1024 "high"
+
+# --- тесты авторежима max_tokens="" и диагностики usage ---
+MOCK_HTTP_CODE="200"
+ds_auto_resp="$(call_llm_provider "deepseek" "fake-key" "" "" "sys" "usr" "" "high")"
+assert_eq "DeepSeek (auto max_tokens): текст извлечён" "Ответ OpenAI/DeepSeek" "$ds_auto_resp"
+assert_eq "DeepSeek (auto max_tokens): поле max_tokens не отправляется" "null" "$(jq -r '.max_tokens // "null"' "$MOCK_CURL_REQ")"
+assert_eq "DeepSeek: thinking.type=enabled" "enabled" "$(jq -r '.thinking.type' "$MOCK_CURL_REQ")"
+
+claude_auto_resp="$(call_llm_provider "claude" "fake-key" "" "" "sys" "usr" "" "")"
+assert_eq "Claude (auto max_tokens): текст извлечён" "Ответ Claude" "$claude_auto_resp"
+assert_eq "Claude (auto max_tokens): подставляется обязательный дефолт 8192" "8192" "$(jq -r '.max_tokens' "$MOCK_CURL_REQ")"
+
+openai_auto_resp="$(call_llm_provider "openai" "fake-key" "" "" "sys" "usr" "" "high")"
+assert_eq "OpenAI (auto max_tokens): текст извлечён" "Ответ OpenAI/DeepSeek" "$openai_auto_resp"
+assert_eq "OpenAI (auto max_tokens): поле max_completion_tokens не отправляется" "null" "$(jq -r '.max_completion_tokens // "null"' "$MOCK_CURL_REQ")"
+
+assert_rc "Отказ при невалидном max_tokens=abc" 1 call_llm_provider "deepseek" "fake-key" "" "" "sys" "usr" "abc" "high"
+assert_rc "Отказ при нулевом max_tokens=0" 1 call_llm_provider "deepseek" "fake-key" "" "" "sys" "usr" "0" "high"
+
+MOCK_EMPTY_WITH_USAGE="true"
+empty_err_file="${TMP_DIR}/empty_err.txt"
+if call_llm_provider "deepseek" "fake-key" "" "" "sys" "usr" "4096" "high" >/dev/null 2>"$empty_err_file"; then
+  fail "Пустой content с finish_reason=length должен падать"
+else
+  pass "Пустой content с finish_reason=length возвращает ошибку"
+fi
+empty_err_text="$(cat "$empty_err_file")"
+assert_contains "В ошибке виден finish_reason=length" "finish_reason=length" "$empty_err_text"
+assert_contains "В ошибке виден reasoning_tokens из usage" "reasoning_tokens" "$empty_err_text"
+MOCK_EMPTY_WITH_USAGE="false"
+
 unset -f curl
 
 echo "=== ИТОГ: PASS=${PASS_COUNT}, FAIL=${FAIL_COUNT} ==="
