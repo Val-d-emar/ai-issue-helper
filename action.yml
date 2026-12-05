@@ -42,7 +42,7 @@ inputs:
   max_tokens:
     description: "Max output tokens for LLM response"
     required: false
-    default: "4096"
+    default: ""
   max_arch_chars:
     description: "Max characters loaded from architecture document"
     required: false
