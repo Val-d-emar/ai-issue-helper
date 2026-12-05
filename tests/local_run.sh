@@ -20,7 +20,7 @@ if [[ -f "$ENV_FILE" ]]; then
     fi
   fi
   set -a
-  # shellcheck disable=SC1091
+  # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
 fi
@@ -79,7 +79,7 @@ export AI_ARCH_REF="${AI_ARCH_REF:-}"
 export AI_TRIGGER_TAG="${AI_TRIGGER_TAG:-?ai}"
 export AI_ALLOWED_ASSOCIATIONS="${AI_ALLOWED_ASSOCIATIONS:-OWNER,MEMBER,COLLABORATOR}"
 export AI_REASONING_EFFORT="${AI_REASONING_EFFORT:-high}"
-export AI_MAX_TOKENS="${AI_MAX_TOKENS:-4096}"
+export AI_MAX_TOKENS="${AI_MAX_TOKENS:-}"
 export AI_MAX_ARCH_CHARS="${AI_MAX_ARCH_CHARS:-24000}"
 export AI_MAX_COMMENTS="${AI_MAX_COMMENTS:-25}"
 export AI_LANGUAGE="${AI_LANGUAGE:-Russian}"

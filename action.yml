@@ -40,9 +40,9 @@ inputs:
     required: false
     default: "high"
   max_tokens:
-    description: "Max output tokens for LLM response"
+    description: "Max output tokens for LLM response (empty = provider default; 8192 fallback for Claude)"
     required: false
-    default: "32765"
+    default: ""
   max_arch_chars:
     description: "Max characters loaded from architecture document"
     required: false

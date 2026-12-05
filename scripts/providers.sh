@@ -35,17 +35,26 @@ call_llm_provider() {
   resp_file="$(mktemp)"
   trap 'rm -f "${req_file:-}" "${resp_file:-}"' RETURN
 
+  # --- валидация max_tokens (пустое значение = авторежим провайдера) ---
+  max_tokens="${max_tokens#"${max_tokens%%[![:space:]]*}"}"
+  max_tokens="${max_tokens%"${max_tokens##*[![:space:]]}"}"
+  if [[ -n "$max_tokens" && ! "$max_tokens" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: max_tokens must be a positive integer or empty (got '${max_tokens}')" >&2
+    return 1
+  fi
+
   case "$provider" in
     deepseek)
       local url="${base_url:-https://api.deepseek.com}"
       url="${url%/}/chat/completions"
       local eff_model="${model:-deepseek-v4-pro}"
 
+      # ---  max_tokens добавляется только если задан явно ---
       jq -n \
         --arg model "$eff_model" \
         --arg sys "$system_prompt" \
         --arg usr "$user_prompt" \
-        --argjson max_tokens "$max_tokens" \
+        --arg max_tokens "$max_tokens" \
         --arg effort "$reasoning_effort" \
         '{
           model: $model,
@@ -53,10 +62,11 @@ call_llm_provider() {
             {role: "system", content: $sys},
             {role: "user", content: $usr}
           ],
-          max_tokens: $max_tokens,
           thinking: {type: "enabled"},
           stream: false
-        } + (if ($effort | length) > 0 then {reasoning_effort: $effort} else {} end)' > "$req_file"
+        }
+        + (if ($max_tokens | length) > 0 then {max_tokens: ($max_tokens | tonumber)} else {} end)
+        + (if ($effort | length) > 0 then {reasoning_effort: $effort} else {} end)' > "$req_file"
 
       http_code="$(curl -sS --max-time 180 \
         -o "$resp_file" -w '%{http_code}' \
@@ -70,13 +80,15 @@ call_llm_provider() {
         return 1
       fi
 
-      local finish_reason text
+      local finish_reason text usage_info
       finish_reason="$(jq -r '.choices[0].finish_reason // empty' "$resp_file" 2>/dev/null || true)"
       text="$(jq -r '.choices[0].message.content // empty' "$resp_file" 2>/dev/null || true)"
+      usage_info="$(jq -c '.usage // empty' "$resp_file" 2>/dev/null || true)"
       if [[ -z "$text" ]]; then
-        echo "DeepSeek API returned empty content (finish_reason=${finish_reason})" >&2
+        echo "DeepSeek API returned empty content (finish_reason=${finish_reason}${usage_info:+, usage=${usage_info}})" >&2
         return 1
       fi
+
       if [[ -n "$finish_reason" && "$finish_reason" != "stop" ]]; then
         printf '%s\n\n_Примечание: генерация остановлена с `finish_reason=%s`._' "$text" "$finish_reason"
       else
@@ -90,20 +102,22 @@ call_llm_provider() {
       local eff_model="${model:-gpt-6.2-sol}"
 
       # Для GPT-6.2+ не передаём temperature/top_p (отклоняются API); используем max_completion_tokens
+      # --- max_completion_tokens добавляется только если задан явно ---
       jq -n \
         --arg model "$eff_model" \
         --arg sys "$system_prompt" \
         --arg usr "$user_prompt" \
-        --argjson max_tokens "$max_tokens" \
+        --arg max_tokens "$max_tokens" \
         --arg effort "$reasoning_effort" \
         '{
           model: $model,
           messages: [
             {role: "system", content: $sys},
             {role: "user", content: $usr}
-          ],
-          max_completion_tokens: $max_tokens
-        } + (if ($effort | length) > 0 then {reasoning_effort: $effort} else {} end)' > "$req_file"
+          ]
+        }
+        + (if ($max_tokens | length) > 0 then {max_completion_tokens: ($max_tokens | tonumber)} else {} end)
+        + (if ($effort | length) > 0 then {reasoning_effort: $effort} else {} end)' > "$req_file"
 
       http_code="$(curl -sS --max-time 180 \
         -o "$resp_file" -w '%{http_code}' \
@@ -117,11 +131,12 @@ call_llm_provider() {
         return 1
       fi
 
-      local finish_reason text
+      local finish_reason text usage_info
       finish_reason="$(jq -r '.choices[0].finish_reason // empty' "$resp_file" 2>/dev/null || true)"
       text="$(jq -r '.choices[0].message.content // empty' "$resp_file" 2>/dev/null || true)"
+      usage_info="$(jq -c '.usage // empty' "$resp_file" 2>/dev/null || true)"
       if [[ -z "$text" ]]; then
-        echo "OpenAI API returned empty content (finish_reason=${finish_reason})" >&2
+        echo "OpenAI API returned empty content (finish_reason=${finish_reason}${usage_info:+, usage=${usage_info}})" >&2
         return 1
       fi
       printf '%s' "$text"
@@ -132,12 +147,15 @@ call_llm_provider() {
       url="${url%/}/v1/messages"
       local eff_model="${model:-claude-sonnet-5-5}"
 
+      # --- у Claude max_tokens обязателен, при пустом входе ставим 8192 ---
+      local eff_max_tokens="${max_tokens:-8192}"
+
       # Версия 2026-10-21 запрещает temperature/top_p/top_k в payload
       jq -n \
         --arg model "$eff_model" \
         --arg sys "$system_prompt" \
         --arg usr "$user_prompt" \
-        --argjson max_tokens "$max_tokens" \
+        --argjson max_tokens "$eff_max_tokens" \
         '{
           model: $model,
           max_tokens: $max_tokens,
@@ -160,11 +178,12 @@ call_llm_provider() {
         return 1
       fi
 
-      local stop_reason text
+      local stop_reason text usage_info
       stop_reason="$(jq -r '.stop_reason // empty' "$resp_file" 2>/dev/null || true)"
       text="$(jq -r '[.content[]? | select(.type == "text") | .text] | join("\n")' "$resp_file" 2>/dev/null || true)"
+      usage_info="$(jq -c '.usage // empty' "$resp_file" 2>/dev/null || true)"
       if [[ -z "$text" ]]; then
-        echo "Claude API returned empty content (stop_reason=${stop_reason})" >&2
+        echo "Claude API returned empty content (stop_reason=${stop_reason}${usage_info:+, usage=${usage_info}})" >&2
         return 1
       fi
       printf '%s' "$text"
@@ -181,19 +200,19 @@ call_llm_provider() {
       fi
       local url="${base_url%/}/chat/completions"
 
+      # --- max_tokens добавляется только если задан явно ---
       jq -n \
         --arg model "$model" \
         --arg sys "$system_prompt" \
         --arg usr "$user_prompt" \
-        --argjson max_tokens "$max_tokens" \
+        --arg max_tokens "$max_tokens" \
         '{
           model: $model,
           messages: [
             {role: "system", content: $sys},
             {role: "user", content: $usr}
-          ],
-          max_tokens: $max_tokens
-        }' > "$req_file"
+          ]
+        } + (if ($max_tokens | length) > 0 then {max_tokens: ($max_tokens | tonumber)} else {} end)' > "$req_file"
 
       http_code="$(curl -sS --max-time 180 \
         -o "$resp_file" -w '%{http_code}' \
@@ -207,10 +226,12 @@ call_llm_provider() {
         return 1
       fi
 
-      local text
+      local finish_reason text usage_info
+      finish_reason="$(jq -r '.choices[0].finish_reason // empty' "$resp_file" 2>/dev/null || true)"
       text="$(jq -r '.choices[0].message.content // empty' "$resp_file" 2>/dev/null || true)"
+      usage_info="$(jq -c '.usage // empty' "$resp_file" 2>/dev/null || true)"
       if [[ -z "$text" ]]; then
-        echo "OpenAI-compatible API returned empty content" >&2
+        echo "OpenAI-compatible API returned empty content (finish_reason=${finish_reason}${usage_info:+, usage=${usage_info}})" >&2
         return 1
       fi
       printf '%s' "$text"

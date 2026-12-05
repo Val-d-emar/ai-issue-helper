@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Константы маркеров используются в scripts/main.sh после source
+# shellcheck disable=SC2034
 readonly AI_MARKER_PREFIX="<!-- ai-issue-helper:"
+# shellcheck disable=SC2034
 readonly AI_MARKER_INITIAL="<!-- ai-issue-helper:kind=initial -->"
+# shellcheck disable=SC2034
 readonly AI_MARKER_DISCUSSION="<!-- ai-issue-helper:kind=discussion -->"
 
 has_trigger_tag() {
