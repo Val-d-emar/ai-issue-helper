@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure shellcheck is installed
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+
+      - name: Check bash syntax
+        run: bash -n scripts/*.sh tests/*.sh
+
+      - name: Lint scripts with shellcheck
+        run: shellcheck --severity=warning scripts/*.sh tests/*.sh
+
+      - name: Validate action.yml YAML
+        run: yq '.' action.yml >/dev/null
+
+      - name: Run unit/smoke tests
+        run: ./tests/smoke_test.sh
