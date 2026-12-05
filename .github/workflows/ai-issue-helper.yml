@@ -1,0 +1,41 @@
+name: AI Issue Helper
+
+on:
+  issues:
+    # opened — анализ при создании, если есть AI_TRIGGER_TAG
+    # edited — подхватит случай, когда AI_TRIGGER_TAG добавили в первый пост позже (повторный прогон заблокирован маркером)
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: ai-issue-helper-${{ github.event.issue.number }}
+  # Отменяем старый прогон по той же задаче, если участники быстро написали несколько комментариев подряд
+  cancel-in-progress: true
+
+jobs:
+  assist:
+    # Быстрый предварительный фильтр до запуска скриптов:
+    # игнорируем комментарии ботов (подробная проверка свежего AI_TRIGGER_TAG выполняется внутри экшена).
+    if: >-
+      github.event_name == 'issues' ||
+      (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read       # нужно, если architecture_ref указывает на файл в репозитории
+      issues: write        # нужно для чтения issue/комментариев и публикации ответа
+      discussions: read    # нужно, если architecture_ref указывает на GitHub Discussions
+    steps:
+      - name: Run AI Issue Helper
+        uses: Val-d-emar/ai-issue-helper@main
+        with:
+          provider: ${{ vars.AI_PROVIDER }}
+          model: ${{ vars.AI_MODEL }}
+          api_base_url: ${{ vars.AI_API_BASE_URL }}
+          api_key: ${{ secrets.AI_API_KEY }}
+          # Передайте путь к файлу в репо ИЛИ URL Discussion:
+          # Вариант 1: architecture_ref: "docs/ARCHITECTURE.md"
+          # Вариант 2: architecture_ref: "https://github.com/<owner>/<repo>/discussions/12"
+          architecture_ref: ${{ vars.AI_ARCH_REF }}
+          reasoning_effort: ${{ vars.AI_REASONING_EFFORT || 'high' }}
+          blocking: ${{ vars.REVIEW_BLOCKING || 'false' }}

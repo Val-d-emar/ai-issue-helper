@@ -1,0 +1,91 @@
+name: "AI Issue Helper"
+description: "Universal AI assistant for GitHub Issues (clarifying questions, architecture alignment, subtask decomposition) via bash, gh, jq."
+
+inputs:
+  provider:
+    description: "LLM provider: deepseek | openai | claude | openai_compatible (aliases: deepseak, chatgpt, cloud, openapi)"
+    required: false
+    default: "deepseek"
+  api_key:
+    description: "API key for the selected LLM provider"
+    required: true
+  model:
+    description: "Model ID (defaults depend on provider: deepseek-v4-pro, gpt-6.2-sol, claude-sonnet-5-5)"
+    required: false
+    default: ""
+  api_base_url:
+    description: "Custom base URL (required for openai_compatible; optional override for others)"
+    required: false
+    default: ""
+  architecture_ref:
+    description: "Path in repo (e.g. docs/ARCHITECTURE.md), GitHub blob URL, or GitHub Discussion URL"
+    required: false
+    default: ""
+  github_token:
+    description: "GitHub token with issues:write, contents:read, discussions:read"
+    required: false
+    default: "${{ github.token }}"
+  trigger_tag:
+    description: "Tag in the issue first post that enables AI helper"
+    required: false
+    default: "?ai"
+  allowed_associations:
+    description: "Comma-separated author_association values allowed to trigger AI calls"
+    required: false
+    default: "OWNER,MEMBER,COLLABORATOR"
+  reasoning_effort:
+    description: "Reasoning effort for DeepSeek/OpenAI models if supported (e.g. medium, high, max; empty to omit)"
+    required: false
+    default: "high"
+  max_tokens:
+    description: "Max output tokens for LLM response"
+    required: false
+    default: "4096"
+  max_arch_chars:
+    description: "Max characters loaded from architecture document"
+    required: false
+    default: "24000"
+  max_comments:
+    description: "Max recent issue comments included in discussion context"
+    required: false
+    default: "25"
+  language:
+    description: "Output language for AI responses"
+    required: false
+    default: "Russian"
+  blocking:
+    description: "Fail workflow step on API/network errors (true/false)"
+    required: false
+    default: "false"
+
+outputs:
+  executed:
+    description: "Whether an LLM call was performed (true/false)"
+    value: ${{ steps.run_helper.outputs.executed }}
+  mode:
+    description: "Execution mode (initial | discussion | skipped)"
+    value: ${{ steps.run_helper.outputs.mode }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run AI Issue Helper
+      id: run_helper
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        AI_PROVIDER: ${{ inputs.provider }}
+        AI_API_KEY: ${{ inputs.api_key }}
+        AI_MODEL: ${{ inputs.model }}
+        AI_API_BASE_URL: ${{ inputs.api_base_url }}
+        AI_ARCH_REF: ${{ inputs.architecture_ref }}
+        AI_TRIGGER_TAG: ${{ inputs.trigger_tag }}
+        AI_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed_associations }}
+        AI_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
+        AI_MAX_TOKENS: ${{ inputs.max_tokens }}
+        AI_MAX_ARCH_CHARS: ${{ inputs.max_arch_chars }}
+        AI_MAX_COMMENTS: ${{ inputs.max_comments }}
+        AI_LANGUAGE: ${{ inputs.language }}
+        AI_BLOCKING: ${{ inputs.blocking }}
+      run: |
+        bash "${GITHUB_ACTION_PATH}/scripts/main.sh"
