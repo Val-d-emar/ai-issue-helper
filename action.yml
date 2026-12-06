@@ -67,6 +67,25 @@ outputs:
   mode:
     description: "Execution mode (initial | discussion | skipped)"
     value: ${{ steps.run_helper.outputs.mode }}
+  # --- расширенные outputs для связки с уведомлениями (Telegram override и др.) ---
+  status:
+    description: "Execution status (success | error | skipped)"
+    value: ${{ steps.run_helper.outputs.status }}
+  provider:
+    description: "Normalized LLM provider name"
+    value: ${{ steps.run_helper.outputs.provider }}
+  model:
+    description: "Configured model ID (if explicitly provided)"
+    value: ${{ steps.run_helper.outputs.model }}
+  comment_id:
+    description: "Posted GitHub comment ID (empty if skipped or failed before posting)"
+    value: ${{ steps.run_helper.outputs.comment_id }}
+  comment_url:
+    description: "Direct HTML URL of the posted GitHub comment"
+    value: ${{ steps.run_helper.outputs.comment_url }}
+  response:
+    description: "Full posted AI comment text without hidden HTML markers (or error message on failure)"
+    value: ${{ steps.run_helper.outputs.response }}
 
 runs:
   using: "composite"

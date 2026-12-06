@@ -9,11 +9,38 @@ source "${SCRIPT_DIR}/github.sh"
 # shellcheck source=./providers.sh
 source "${SCRIPT_DIR}/providers.sh"
 
+# --- поддержка многострочных значений GITHUB_OUTPUT, helper exit_skipped и полные outputs ---
 set_output() {
   local key="$1" val="$2"
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  if [[ -z "${GITHUB_OUTPUT:-}" ]]; then
+    return 0
+  fi
+  val="${val//$'\r'/}"
+  if [[ "$val" == *$'\n'* ]]; then
+    local delim="AI_HELPER_EOF_${RANDOM}_$$"
+    while [[ "$val" == *"$delim"* ]]; do
+      delim="${delim}_${RANDOM}"
+    done
+    {
+      printf '%s<<%s\n' "$key" "$delim"
+      printf '%s\n' "$val"
+      printf '%s\n' "$delim"
+    } >> "$GITHUB_OUTPUT"
+  else
     printf '%s=%s\n' "$key" "$val" >> "$GITHUB_OUTPUT"
   fi
+}
+
+exit_skipped() {
+  set_output "executed" "false"
+  set_output "mode" "skipped"
+  set_output "status" "skipped"
+  set_output "provider" "${AI_PROVIDER:-}"
+  set_output "model" "${AI_MODEL:-}"
+  set_output "comment_id" ""
+  set_output "comment_url" ""
+  set_output "response" ""
+  exit 0
 }
 
 fail_or_warn() {
@@ -27,12 +54,19 @@ fail_or_warn() {
   echo "WARN: ${msg}" >&2
   post_issue_comment "$repo" "$issue_number" "$err_body" || true
 
+  set_output "executed" "false"
+  set_output "mode" "skipped"
+  set_output "status" "error"
+  set_output "provider" "${AI_PROVIDER:-}"
+  set_output "model" "${AI_MODEL:-}"
+  set_output "comment_id" "$POSTED_COMMENT_ID"
+  set_output "comment_url" "$POSTED_COMMENT_URL"
+  set_output "response" "$msg"
+
   local blocking="${AI_BLOCKING:-false}"
   if [[ "${blocking,,}" == "true" ]]; then
     exit 1
   fi
-  set_output "executed" "false"
-  set_output "mode" "skipped"
   exit 0
 }
 
@@ -45,9 +79,7 @@ main() {
   issue_number="$(jq -r '.issue.number // empty' "$event_path")"
   if [[ -z "$issue_number" ]]; then
     echo "Not an issue event; exiting."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 1. Для issue_comment сразу отсекаем ботов и собственные комментарии
@@ -60,21 +92,15 @@ main() {
 
     if [[ "$comment_user_type" == "Bot" || "$comment_login" == "github-actions[bot]" ]]; then
       echo "Ignoring bot comment from ${comment_login}."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     if [[ "$comment_body" == *"${AI_MARKER_PREFIX}"* ]]; then
       echo "Ignoring self-marked AI helper comment."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     if ! is_allowed_association "$comment_assoc" "$AI_ALLOWED_ASSOCIATIONS"; then
       echo "Comment author association '${comment_assoc}' not allowed; skipping."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
   fi
 
@@ -88,25 +114,19 @@ main() {
 
   if [[ "$issue_state" != "open" ]]; then
     echo "Issue #${issue_number} is ${issue_state}; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   if ! is_allowed_association "$issue_assoc" "$AI_ALLOWED_ASSOCIATIONS"; then
     echo "Issue author association '${issue_assoc}' not allowed; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 3. Главный выключатель: тег ?ai в ПЕРВОМ сообщении (issue.body)
   # Если ?ai удалён — немедленно «затыкаемся» и не тратим токены.
   if ! has_trigger_tag "$issue_body" "$AI_TRIGGER_TAG"; then
     echo "Trigger tag '${AI_TRIGGER_TAG}' is absent in issue #${issue_number} body. Staying silent (0 tokens spent)."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 4. Определяем режим (initial vs discussion) и проверяем, не было ли дубля
@@ -119,9 +139,7 @@ main() {
     action="$(jq -r '.action // ""' "$event_path")"
     if [[ "$action" == "edited" && "$has_initial_marker" -gt 0 ]]; then
       echo "Issue #${issue_number} body edited, but initial analysis already exists. Skipping duplicate run."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     mode="initial"
     marker="$AI_MARKER_INITIAL"
@@ -130,9 +148,7 @@ main() {
     marker="$AI_MARKER_DISCUSSION"
   else
     echo "Unsupported event '${event_name}'; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 5. Загружаем документ архитектуры (из файла репозитория или Discussions)
@@ -242,11 +258,13 @@ EOF
     secret_note=$'\n\n---\n> ⚠️ Pre-flight проверка обнаружила и замаскировала '"${AI_SECRET_HITS}"' потенциальных секретов перед отправкой в API.'
   fi
 
+  # --- отправитель в заголовке, метаинформация убрана в подвал, полный текст отдаётся в response ---
+  local sender_label="${provider}${AI_MODEL:+ / ${AI_MODEL}}"
   local header
   if [[ "$mode" == "initial" ]]; then
-    header="## AI Issue Helper — первичный анализ задачи"
+    header="## AI Issue Helper (${sender_label}) — первичный анализ задачи"
   else
-    header="## AI Issue Helper — анализ обсуждения и декомпозиция"
+    header="## AI Issue Helper (${sender_label}) — анализ обсуждения и декомпозиция"
   fi
 
   local arch_footer=""
@@ -254,27 +272,28 @@ EOF
     arch_footer=$'\n\n'"${arch_note}"
   fi
 
-  local final_body
-  final_body="${header}
+  local footer
+  footer="---"$'\n'"_Провайдер: \`${provider}\`${AI_MODEL:+ (\`${AI_MODEL}\`)}. Чтобы отключить помощника для этой задачи, удалите тег \`${AI_TRIGGER_TAG}\` из первого сообщения._"
 
-_Провайдер: \`${provider}\`${AI_MODEL:+ (\`${AI_MODEL}\`)}. Чтобы отключить помощника для этой задачи, удалите тег \`${AI_TRIGGER_TAG}\` из первого сообщения._
-
-${llm_response}${arch_footer}${secret_note}
-
-${marker}"
+  local public_body final_body
+  public_body="${header}"$'\n\n'"${llm_response}${arch_footer}${secret_note}"$'\n\n'"${footer}"
 
   # Лимит GitHub на комментарий ~65536 символов
-  if (( ${#final_body} > 62000 )); then
-    final_body="${final_body:0:60000}
-
-_Ответ усечён из-за лимита длины комментария GitHub._
-
-${marker}"
+  if (( ${#public_body} > 62000 )); then
+    public_body="${public_body:0:60000}"$'\n\n'"_Ответ усечён из-за лимита длины комментария GitHub._"
   fi
+
+  final_body="${public_body}"$'\n\n'"${marker}"
 
   post_issue_comment "$repo" "$issue_number" "$final_body"
   set_output "executed" "true"
   set_output "mode" "$mode"
+  set_output "status" "success"
+  set_output "provider" "$provider"
+  set_output "model" "${AI_MODEL}"
+  set_output "comment_id" "$POSTED_COMMENT_ID"
+  set_output "comment_url" "$POSTED_COMMENT_URL"
+  set_output "response" "$public_body"
 }
 
 main "$@"
