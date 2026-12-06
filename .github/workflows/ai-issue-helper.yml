@@ -27,7 +27,9 @@ jobs:
       discussions: read    # нужно, если architecture_ref указывает на GitHub Discussions
     steps:
       - name: Run AI Issue Helper
-        uses: Val-d-emar/ai-issue-helper@v1
+        # Используйте здесь вместо @dev метку актуально релиза, например @v1
+        # Use the release tag here, not @dev for example @v1
+        uses: Val-d-emar/ai-issue-helper@dev
         with:
           provider: ${{ vars.AI_PROVIDER }}
           model: ${{ vars.AI_MODEL }}
