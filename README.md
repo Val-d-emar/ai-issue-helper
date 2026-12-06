@@ -97,6 +97,12 @@ jobs:
 | :--- | :--- |
 | `executed` | `true` if an LLM request was made, otherwise `false` |
 | `mode` | `initial`, `discussion`, or `skipped` |
+| `status` | `success`, `error`, or `skipped` |
+| `provider` | Normalized provider name (`deepseek`, `openai`, `claude`, `openai_compatible`) |
+| `model` | Explicitly configured model ID (if set) |
+| `comment_id` | Posted GitHub comment ID (empty if skipped or failed before posting) |
+| `comment_url` | Direct HTML URL of the posted GitHub comment |
+| `response` | Full posted comment text without hidden HTML markers (or error message on failure) |
 
 ---
 
@@ -169,7 +175,7 @@ jobs:
 - **Anthropic (`claude`)**: `provider: "claude"`, `model: "claude-sonnet-5-5"`, `api_key: ${{ secrets.ANTHROPIC_API_KEY }}`
 - **Groq (`openai_compatible`)**: `provider: "openai_compatible"`, `api_base_url: "https://api.groq.com/openai/v1"`, `model: "openai/gpt-oss-120b"`, `api_key: ${{ secrets.GROQ_API_KEY }}`
 
-### Параметры (`inputs`) и выходы (`outputs`)
+### Параметры (`inputs`)
 
 | Параметр | По умолчанию | Описание |
 | :--- | :--- | :--- |
@@ -188,7 +194,18 @@ jobs:
 | `language` | `Russian` | Язык ответов |
 | `blocking` | `false` | Валить ли job при сбое API (`true`/`false`) |
 
-Выходы: `executed` (`true`/`false`), `mode` (`initial`/`discussion`/`skipped`).
+### Выходы (`outputs`)
+
+| Выход | Описание |
+| :--- | :--- |
+| `executed` | `true`, если выполнялся запрос к LLM, иначе `false` |
+| `mode` | `initial`, `discussion` или `skipped` |
+| `status` | `success`, `error` или `skipped` |
+| `provider` | Нормализованное имя провайдера (`deepseek`, `openai`, `claude`, `openai_compatible`) |
+| `model` | Явно заданный ID модели (если указан) |
+| `comment_id` | ID созданного комментария на GitHub (или пусто) |
+| `comment_url` | Прямая ссылка (`html_url`) на опубликованный комментарий |
+| `response` | Полный текст комментария без скрытого HTML-маркера (или текст ошибки при сбое) |
 
 ### Локальная проверка (для разработки)
 
