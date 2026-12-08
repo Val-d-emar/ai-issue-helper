@@ -19,6 +19,27 @@ normalize_provider() {
   esac
 }
 
+# --- единый форматтер HTTP-ошибок с человеческими подсказками ---
+format_http_error() {
+  local label="$1"
+  local http_code="$2"
+  local resp_file="$3"
+
+  local hint=""
+  case "$http_code" in
+    401|403)
+      hint="Ошибка авторизации (проверьте значение api_key и права ключа). " ;;
+    404)
+      hint="Endpoint или модель не найдены (проверьте model и api_base_url). " ;;
+    429)
+      hint="Превышен лимит запросов/токенов (rate limit или квота аккаунта). " ;;
+  esac
+
+  local snippet
+  snippet="$(head -c 500 "$resp_file" | tr '\r\n' ' ' | sed -E 's/[[:space:]]+/ /g')"
+  echo "${hint}${label} HTTP ${http_code}: ${snippet}" >&2
+}
+
 # Возвращает текст ответа в stdout; ошибки пишет в stderr и возвращает != 0.
 call_llm_provider() {
   local provider="$1"
@@ -29,6 +50,12 @@ call_llm_provider() {
   local user_prompt="$6"
   local max_tokens="$7"
   local reasoning_effort="$8"
+
+  # --- явная проверка непустого api_key при прямом вызове функции ---
+  if [[ -z "${api_key//[[:space:]]/}" ]]; then
+    echo "ERROR: api_key is empty for provider '${provider}'" >&2
+    return 1
+  fi
 
   local req_file resp_file http_code
   req_file="$(mktemp)"
@@ -76,7 +103,8 @@ call_llm_provider() {
         -d @"$req_file")"
 
       if [[ ! "$http_code" =~ ^2 ]]; then
-        echo "DeepSeek API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        format_http_error "DeepSeek API" "$http_code" "$resp_file"
+        # echo "DeepSeek API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
         return 1
       fi
 
@@ -127,7 +155,8 @@ call_llm_provider() {
         -d @"$req_file")"
 
       if [[ ! "$http_code" =~ ^2 ]]; then
-        echo "OpenAI API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        # echo "OpenAI API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        format_http_error "OpenAI API" "$http_code" "$resp_file"
         return 1
       fi
 
@@ -174,7 +203,8 @@ call_llm_provider() {
         -d @"$req_file")"
 
       if [[ ! "$http_code" =~ ^2 ]]; then
-        echo "Claude API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        # echo "Claude API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        format_http_error "Claude API" "$http_code" "$resp_file"
         return 1
       fi
 
@@ -222,7 +252,8 @@ call_llm_provider() {
         -d @"$req_file")"
 
       if [[ ! "$http_code" =~ ^2 ]]; then
-        echo "OpenAI-compatible API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        # echo "OpenAI-compatible API HTTP ${http_code}: $(head -c 500 "$resp_file")" >&2
+        format_http_error "OpenAI-compatible API" "$http_code" "$resp_file"
         return 1
       fi
 
