@@ -222,7 +222,192 @@ assert_contains "В ошибке виден finish_reason=length" "finish_reason
 assert_contains "В ошибке виден reasoning_tokens из usage" "reasoning_tokens" "$empty_err_text"
 MOCK_EMPTY_WITH_USAGE="false"
 
+# --- тесты пустого api_key и подсказок при HTTP 401/404 ---
+assert_rc "Пустой api_key возвращает ошибку" 1 call_llm_provider "deepseek" "   " "" "" "sys" "usr" "" "high"
+
+MOCK_HTTP_CODE="401"
+err_401_file="${TMP_DIR}/err_401.txt"
+if call_llm_provider "deepseek" "bad-key" "" "" "sys" "usr" "" "high" >/dev/null 2>"$err_401_file"; then
+  fail "HTTP 401 должен возвращать ошибку"
+else
+  pass "HTTP 401 возвращает ошибку"
+fi
+assert_contains "HTTP 401: подсказка про api_key" "Ошибка авторизации" "$(cat "$err_401_file")"
+
+MOCK_HTTP_CODE="404"
+err_404_file="${TMP_DIR}/err_404.txt"
+if call_llm_provider "openai_compatible" "fake-key" "bad-model" "https://api.example.com/v1" "sys" "usr" "" "" >/dev/null 2>"$err_404_file"; then
+  fail "HTTP 404 должен возвращать ошибку"
+else
+  pass "HTTP 404 возвращает ошибку"
+fi
+assert_contains "HTTP 404: подсказка про model и api_base_url" "Endpoint или модель не найдены" "$(cat "$err_404_file")"
+MOCK_HTTP_CODE="200"
+
 unset -f curl
+
+# --- тесты post_issue_comment и сквозного GITHUB_OUTPUT (многострочный response) ---
+echo "=== 6. Тесты post_issue_comment и outputs в main.sh ==="
+AI_DRY_RUN="true"
+post_issue_comment "Val-d-emar/demo" "7" "Тест dry-run" >/dev/null
+assert_eq "Dry-run: POSTED_COMMENT_ID=0" "0" "$POSTED_COMMENT_ID"
+assert_contains "Dry-run: POSTED_COMMENT_URL содержит #dry-run-comment" "#dry-run-comment" "$POSTED_COMMENT_URL"
+AI_DRY_RUN="false"
+
+gh() {
+  printf '{"id":987654,"html_url":"https://github.com/Val-d-emar/demo/issues/7#issuecomment-987654"}\n'
+}
+post_issue_comment "Val-d-emar/demo" "7" "Тест real" >/dev/null
+assert_eq "Live mock: POSTED_COMMENT_ID извлечён" "987654" "$POSTED_COMMENT_ID"
+assert_eq "Live mock: POSTED_COMMENT_URL извлечён" "https://github.com/Val-d-emar/demo/issues/7#issuecomment-987654" "$POSTED_COMMENT_URL"
+unset -f gh
+
+# Поднимаем временные исполняемые заглушки gh/curl в PATH для сквозного теста main.sh
+mkdir -p "${TMP_DIR}/bin"
+cat <<'EOF' > "${TMP_DIR}/bin/gh"
+#!/usr/bin/env bash
+case "$*" in
+  *"--method POST"*)
+    printf '{"id":555,"html_url":"https://github.com/Val-d-emar/demo/issues/1#issuecomment-555"}\n'
+    ;;
+  *"/issues/1/comments"*)
+    printf '[]\n'
+    ;;
+  *"/issues/1"*)
+    printf '{"title":"T1","body":"Need ?ai help","author_association":"OWNER","state":"open"}\n'
+    ;;
+esac
+EOF
+
+cat <<'EOF' > "${TMP_DIR}/bin/curl"
+#!/usr/bin/env bash
+out_file=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out_file="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '{"choices":[{"finish_reason":"stop","message":{"content":"Строка 1\\nСтрока 2"}}]}' > "$out_file"
+printf '200'
+EOF
+chmod +x "${TMP_DIR}/bin/gh" "${TMP_DIR}/bin/curl"
+
+bot_event="${TMP_DIR}/bot_event.json"
+bot_out="${TMP_DIR}/bot_out.txt"
+printf '{"issue":{"number":1},"comment":{"user":{"type":"Bot","login":"github-actions[bot]"},"body":"hi","author_association":"NONE"}}' > "$bot_event"
+
+GITHUB_EVENT_NAME="issue_comment" \
+GITHUB_REPOSITORY="Val-d-emar/demo" \
+GITHUB_EVENT_PATH="$bot_event" \
+GITHUB_OUTPUT="$bot_out" \
+AI_PROVIDER="deepseek" \
+AI_MODEL="" \
+AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+AI_BLOCKING="false" \
+bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+
+assert_contains "Bot skip: status=skipped" "status=skipped" "$(cat "$bot_out")"
+assert_contains "Bot skip: executed=false" "executed=false" "$(cat "$bot_out")"
+
+e2e_event="${TMP_DIR}/e2e_event.json"
+e2e_out="${TMP_DIR}/e2e_out.txt"
+printf '{"action":"opened","issue":{"number":1}}' > "$e2e_event"
+
+PATH="${TMP_DIR}/bin:${PATH}" \
+GH_TOKEN="fake-gh-token" \
+GITHUB_EVENT_NAME="issues" \
+GITHUB_REPOSITORY="Val-d-emar/demo" \
+GITHUB_EVENT_PATH="$e2e_event" \
+GITHUB_OUTPUT="$e2e_out" \
+AI_PROVIDER="deepseek" \
+AI_API_KEY="fake-key" \
+AI_MODEL="" \
+AI_API_BASE_URL="" \
+AI_ARCH_REF="" \
+AI_TRIGGER_TAG="?ai" \
+AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+AI_REASONING_EFFORT="high" \
+AI_MAX_TOKENS="" \
+AI_MAX_ARCH_CHARS="24000" \
+AI_MAX_COMMENTS="25" \
+AI_LANGUAGE="Russian" \
+AI_BLOCKING="true" \
+AI_DRY_RUN="false" \
+bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+
+e2e_content="$(cat "$e2e_out")"
+assert_contains "E2E outputs: executed=true" "executed=true" "$e2e_content"
+assert_contains "E2E outputs: status=success" "status=success" "$e2e_content"
+assert_contains "E2E outputs: provider=deepseek" "provider=deepseek" "$e2e_content"
+assert_contains "E2E outputs: comment_id=555" "comment_id=555" "$e2e_content"
+assert_contains "E2E outputs: comment_url задан" "comment_url=https://github.com/Val-d-emar/demo/issues/1#issuecomment-555" "$e2e_content"
+assert_contains "E2E outputs: многострочный heredoc response" "response<<AI_HELPER_EOF_" "$e2e_content"
+assert_contains "E2E outputs: отправитель в заголовке" "## AI Issue Helper (deepseek)" "$e2e_content"
+assert_contains "E2E outputs: есть текст ответа" "Строка 2" "$e2e_content"
+assert_contains "E2E outputs: провайдер вынесен в подвал" "_Провайдер:" "$e2e_content"
+assert_not_contains "E2E outputs: без скрытого HTML-маркера" "<!-- ai-issue-helper:" "$e2e_content"
+
+# --- тесты пустых GH_TOKEN, provider и api_key в main.sh ---
+gh_err_stdout="${TMP_DIR}/gh_err_stdout.txt"
+gh_err_out="${TMP_DIR}/gh_err_out.txt"
+if PATH="${TMP_DIR}/bin:${PATH}" \
+  GH_TOKEN="" \
+  GITHUB_EVENT_NAME="issues" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$e2e_event" \
+  GITHUB_OUTPUT="$gh_err_out" \
+  AI_PROVIDER="deepseek" \
+  AI_MODEL="" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  bash "${ROOT_DIR}/scripts/main.sh" >"$gh_err_stdout" 2>&1; then
+  fail "Пустой GH_TOKEN должен завершаться с кодом 1"
+else
+  pass "Пустой GH_TOKEN возвращает ошибку"
+fi
+assert_contains "Пустой GH_TOKEN: аннотация ::error::" "::error::" "$(cat "$gh_err_stdout")"
+assert_contains "Пустой GH_TOKEN: status=error в output" "status=error" "$(cat "$gh_err_out")"
+
+prov_stdout="${TMP_DIR}/prov_stdout.txt"
+prov_out="${TMP_DIR}/prov_out.txt"
+PATH="${TMP_DIR}/bin:${PATH}" \
+GH_TOKEN="fake-gh-token" \
+GITHUB_EVENT_NAME="issues" \
+GITHUB_REPOSITORY="Val-d-emar/demo" \
+GITHUB_EVENT_PATH="$e2e_event" \
+GITHUB_OUTPUT="$prov_out" \
+AI_PROVIDER="" \
+AI_API_KEY="fake-key" \
+AI_MODEL="" \
+AI_TRIGGER_TAG="?ai" \
+AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+AI_BLOCKING="false" \
+bash "${ROOT_DIR}/scripts/main.sh" >"$prov_stdout" 2>&1
+
+assert_contains "Пустой provider: аннотация ::warning::" "::warning::" "$(cat "$prov_stdout")"
+assert_contains "Пустой provider: понятный текст" "provider" "$(cat "$prov_stdout")"
+assert_contains "Пустой provider: status=error в output" "status=error" "$(cat "$prov_out")"
+
+key_stdout="${TMP_DIR}/key_stdout.txt"
+key_out="${TMP_DIR}/key_out.txt"
+PATH="${TMP_DIR}/bin:${PATH}" \
+GH_TOKEN="fake-gh-token" \
+GITHUB_EVENT_NAME="issues" \
+GITHUB_REPOSITORY="Val-d-emar/demo" \
+GITHUB_EVENT_PATH="$e2e_event" \
+GITHUB_OUTPUT="$key_out" \
+AI_PROVIDER="deepseek" \
+AI_API_KEY="" \
+AI_MODEL="" \
+AI_TRIGGER_TAG="?ai" \
+AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+AI_BLOCKING="false" \
+bash "${ROOT_DIR}/scripts/main.sh" >"$key_stdout" 2>&1
+
+assert_contains "Пустой api_key: аннотация ::warning::" "::warning::" "$(cat "$key_stdout")"
+assert_contains "Пустой api_key: подсказка про secrets.*" "secrets." "$(cat "$key_stdout")"
+assert_contains "Пустой api_key: status=error в output" "status=error" "$(cat "$key_out")"
+assert_contains "Пустой api_key: executed=false" "executed=false" "$(cat "$key_out")"
 
 echo "=== ИТОГ: PASS=${PASS_COUNT}, FAIL=${FAIL_COUNT} ==="
 if (( FAIL_COUNT > 0 )); then

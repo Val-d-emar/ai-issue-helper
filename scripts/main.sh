@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Отключаем Bash 5.2+ patsub_replacement для безопасных подстановок в будущем
+shopt -u patsub_replacement 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./sanitize.sh
@@ -9,11 +11,38 @@ source "${SCRIPT_DIR}/github.sh"
 # shellcheck source=./providers.sh
 source "${SCRIPT_DIR}/providers.sh"
 
+# --- поддержка многострочных значений GITHUB_OUTPUT, helper exit_skipped и полные outputs ---
 set_output() {
   local key="$1" val="$2"
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  if [[ -z "${GITHUB_OUTPUT:-}" ]]; then
+    return 0
+  fi
+  val="${val//$'\r'/}"
+  if [[ "$val" == *$'\n'* ]]; then
+    local delim="AI_HELPER_EOF_${RANDOM}_$$"
+    while [[ "$val" == *"$delim"* ]]; do
+      delim="${delim}_${RANDOM}"
+    done
+    {
+      printf '%s<<%s\n' "$key" "$delim"
+      printf '%s\n' "$val"
+      printf '%s\n' "$delim"
+    } >> "$GITHUB_OUTPUT"
+  else
     printf '%s=%s\n' "$key" "$val" >> "$GITHUB_OUTPUT"
   fi
+}
+
+exit_skipped() {
+  set_output "executed" "false"
+  set_output "mode" "skipped"
+  set_output "status" "skipped"
+  set_output "provider" "${AI_PROVIDER:-}"
+  set_output "model" "${AI_MODEL:-}"
+  set_output "comment_id" ""
+  set_output "comment_url" ""
+  set_output "response" ""
+  exit 0
 }
 
 fail_or_warn() {
@@ -24,15 +53,29 @@ fail_or_warn() {
   printf -v err_body '## AI Issue Helper — анализ не выполнен\n\n%s\n\n%skind=error -->' \
     "$msg" "$AI_MARKER_PREFIX"
 
-  echo "WARN: ${msg}" >&2
+  # --- выводим ::error:: / ::warning:: для Actions UI ---
+  local blocking="${AI_BLOCKING:-false}"
+  if [[ "${blocking,,}" == "true" ]]; then
+    echo "::error::${msg}"
+  else
+    echo "::warning::${msg}"
+  fi
+
   post_issue_comment "$repo" "$issue_number" "$err_body" || true
+
+  set_output "executed" "false"
+  set_output "mode" "skipped"
+  set_output "status" "error"
+  set_output "provider" "${AI_PROVIDER:-}"
+  set_output "model" "${AI_MODEL:-}"
+  set_output "comment_id" "$POSTED_COMMENT_ID"
+  set_output "comment_url" "$POSTED_COMMENT_URL"
+  set_output "response" "$msg"
 
   local blocking="${AI_BLOCKING:-false}"
   if [[ "${blocking,,}" == "true" ]]; then
     exit 1
   fi
-  set_output "executed" "false"
-  set_output "mode" "skipped"
   exit 0
 }
 
@@ -45,9 +88,7 @@ main() {
   issue_number="$(jq -r '.issue.number // empty' "$event_path")"
   if [[ -z "$issue_number" ]]; then
     echo "Not an issue event; exiting."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 1. Для issue_comment сразу отсекаем ботов и собственные комментарии
@@ -60,23 +101,36 @@ main() {
 
     if [[ "$comment_user_type" == "Bot" || "$comment_login" == "github-actions[bot]" ]]; then
       echo "Ignoring bot comment from ${comment_login}."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     if [[ "$comment_body" == *"${AI_MARKER_PREFIX}"* ]]; then
       echo "Ignoring self-marked AI helper comment."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     if ! is_allowed_association "$comment_assoc" "$AI_ALLOWED_ASSOCIATIONS"; then
       echo "Comment author association '${comment_assoc}' not allowed; skipping."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
   fi
+
+  # --- проверка github_token до первого вызова gh api ---
+  # --- очищаем GH_TOKEN от случайно скопированных пробелов, \r и \n ---
+  local gh_token="${GH_TOKEN:-}"
+  gh_token="${gh_token//[[:space:]]/}"
+  if [[ -z "$gh_token" ]]; then
+    local gh_err="Не задан или пуст 'github_token' (GH_TOKEN). Проверьте параметр 'github_token' или имя секрета в workflow."
+    echo "::error::${gh_err}"
+    set_output "executed" "false"
+    set_output "mode" "skipped"
+    set_output "status" "error"
+    set_output "provider" "${AI_PROVIDER:-}"
+    set_output "model" "${AI_MODEL:-}"
+    set_output "comment_id" ""
+    set_output "comment_url" ""
+    set_output "response" "$gh_err"
+    exit 1
+  fi
+  export GH_TOKEN="$gh_token"
 
   # 2. Загружаем СВЕЖЕЕ состояние Issue через API (не полагаемся на устаревший payload)
   local issue_json issue_title issue_body issue_assoc issue_state
@@ -88,25 +142,43 @@ main() {
 
   if [[ "$issue_state" != "open" ]]; then
     echo "Issue #${issue_number} is ${issue_state}; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   if ! is_allowed_association "$issue_assoc" "$AI_ALLOWED_ASSOCIATIONS"; then
     echo "Issue author association '${issue_assoc}' not allowed; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 3. Главный выключатель: тег ?ai в ПЕРВОМ сообщении (issue.body)
+  # ранняя проверка provider и api_key до загрузки комментариев и архитектуры ---
+  # --- очищаем токены, провайдера, модель и URL от пробелов, \r и \n ---
+  AI_MODEL="${AI_MODEL:-}"
+  AI_MODEL="${AI_MODEL//[[:space:]]/}"
+  AI_API_BASE_URL="${AI_API_BASE_URL:-}"
+  AI_API_BASE_URL="${AI_API_BASE_URL//[[:space:]]/}"
+
+  local raw_provider="${AI_PROVIDER:-}"
+  raw_provider="${raw_provider//[[:space:]]/}"
+  if [[ -z "$raw_provider" ]]; then
+    fail_or_warn "Не задан обязательный параметр \`provider\` (переменная пуста — проверьте \`vars.*\` или \`with.provider\` в workflow; ожидается: deepseek | openai | claude | openai_compatible)." "$repo" "$issue_number"
+  fi
+
+  local provider
+  if ! provider="$(normalize_provider "$raw_provider")"; then
+    fail_or_warn "Неизвестный провайдер: \`${raw_provider}\` (ожидается: deepseek | openai | claude | openai_compatible)." "$repo" "$issue_number"
+  fi
+
+  local raw_api_key="${AI_API_KEY:-}"
+  raw_api_key="${raw_api_key//[[:space:]]/}"
+  if [[ -z "$raw_api_key" ]]; then
+    fail_or_warn "Не задан обязательный параметр \`api_key\` для провайдера \`${provider}\` (возможно, секрет не создан в репозитории или опечатка в имени \`secrets.*\` в workflow)." "$repo" "$issue_number"
+  fi
+
   # Если ?ai удалён — немедленно «затыкаемся» и не тратим токены.
   if ! has_trigger_tag "$issue_body" "$AI_TRIGGER_TAG"; then
     echo "Trigger tag '${AI_TRIGGER_TAG}' is absent in issue #${issue_number} body. Staying silent (0 tokens spent)."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 4. Определяем режим (initial vs discussion) и проверяем, не было ли дубля
@@ -119,9 +191,7 @@ main() {
     action="$(jq -r '.action // ""' "$event_path")"
     if [[ "$action" == "edited" && "$has_initial_marker" -gt 0 ]]; then
       echo "Issue #${issue_number} body edited, but initial analysis already exists. Skipping duplicate run."
-      set_output "executed" "false"
-      set_output "mode" "skipped"
-      exit 0
+      exit_skipped
     fi
     mode="initial"
     marker="$AI_MARKER_INITIAL"
@@ -130,9 +200,7 @@ main() {
     marker="$AI_MARKER_DISCUSSION"
   else
     echo "Unsupported event '${event_name}'; skipping."
-    set_output "executed" "false"
-    set_output "mode" "skipped"
-    exit 0
+    exit_skipped
   fi
 
   # 5. Загружаем документ архитектуры (из файла репозитория или Discussions)
@@ -217,19 +285,9 @@ EOF
   fi
 
   # 8. Вызов LLM-провайдера
-  local provider llm_response
-  if ! provider="$(normalize_provider "$AI_PROVIDER")"; then
-    fail_or_warn "Неизвестный провайдер: \`${AI_PROVIDER}\`." "$repo" "$issue_number"
-  fi
-
-  if [[ -z "${AI_API_KEY}" ]]; then
-    fail_or_warn "Не задан \`api_key\` для провайдера \`${provider}\`." "$repo" "$issue_number"
-  fi
-
-  # Перехват stderr через temp file (надёжно в любом bash без subshell-гонки)
-  local err_file err_msg=""
+  local llm_response err_file err_msg=""
   err_file="$(mktemp)"
-  if ! llm_response="$(call_llm_provider "$provider" "$AI_API_KEY" "$AI_MODEL" "$AI_API_BASE_URL" "$system_prompt" "$user_prompt" "$AI_MAX_TOKENS" "$AI_REASONING_EFFORT" 2>"$err_file")"; then
+  if ! llm_response="$(call_llm_provider "$provider" "$raw_api_key" "$AI_MODEL" "$AI_API_BASE_URL" "$system_prompt" "$user_prompt" "$AI_MAX_TOKENS" "$AI_REASONING_EFFORT" 2>"$err_file")"; then
     err_msg="$(cat "$err_file")"
     rm -f "$err_file"
     fail_or_warn "Ошибка обращения к \`${provider}\`: ${err_msg:0:400}" "$repo" "$issue_number"
@@ -242,11 +300,13 @@ EOF
     secret_note=$'\n\n---\n> ⚠️ Pre-flight проверка обнаружила и замаскировала '"${AI_SECRET_HITS}"' потенциальных секретов перед отправкой в API.'
   fi
 
+  # --- отправитель в заголовке, метаинформация убрана в подвал, полный текст отдаётся в response ---
+  local sender_label="${provider}${AI_MODEL:+ / ${AI_MODEL}}"
   local header
   if [[ "$mode" == "initial" ]]; then
-    header="## AI Issue Helper — первичный анализ задачи"
+    header="## AI Issue Helper (${sender_label}) — первичный анализ задачи"
   else
-    header="## AI Issue Helper — анализ обсуждения и декомпозиция"
+    header="## AI Issue Helper (${sender_label}) — анализ обсуждения и декомпозиция"
   fi
 
   local arch_footer=""
@@ -254,27 +314,28 @@ EOF
     arch_footer=$'\n\n'"${arch_note}"
   fi
 
-  local final_body
-  final_body="${header}
+  local footer
+  footer="---"$'\n'"_Провайдер: \`${provider}\`${AI_MODEL:+ (\`${AI_MODEL}\`)}. Чтобы отключить помощника для этой задачи, удалите тег \`${AI_TRIGGER_TAG}\` из первого сообщения._"
 
-_Провайдер: \`${provider}\`${AI_MODEL:+ (\`${AI_MODEL}\`)}. Чтобы отключить помощника для этой задачи, удалите тег \`${AI_TRIGGER_TAG}\` из первого сообщения._
-
-${llm_response}${arch_footer}${secret_note}
-
-${marker}"
+  local public_body final_body
+  public_body="${header}"$'\n\n'"${llm_response}${arch_footer}${secret_note}"$'\n\n'"${footer}"
 
   # Лимит GitHub на комментарий ~65536 символов
-  if (( ${#final_body} > 62000 )); then
-    final_body="${final_body:0:60000}
-
-_Ответ усечён из-за лимита длины комментария GitHub._
-
-${marker}"
+  if (( ${#public_body} > 62000 )); then
+    public_body="${public_body:0:60000}"$'\n\n'"_Ответ усечён из-за лимита длины комментария GitHub._"
   fi
+
+  final_body="${public_body}"$'\n\n'"${marker}"
 
   post_issue_comment "$repo" "$issue_number" "$final_body"
   set_output "executed" "true"
   set_output "mode" "$mode"
+  set_output "status" "success"
+  set_output "provider" "$provider"
+  set_output "model" "${AI_MODEL}"
+  set_output "comment_id" "$POSTED_COMMENT_ID"
+  set_output "comment_url" "$POSTED_COMMENT_URL"
+  set_output "response" "$public_body"
 }
 
 main "$@"

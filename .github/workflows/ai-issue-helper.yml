@@ -56,7 +56,7 @@ jobs:
           chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
           user_map: ${{ secrets.TELEGRAM_USER_MAP }}
           language: "ru"
-          max_body_length: "1500"
+          max_body_length: "500"
           override_event_name: "issue_comment"
           override_action: "created"
           override_actor: "AI (${{ steps.ai.outputs.model || steps.ai.outputs.provider }})"
@@ -67,14 +67,14 @@ jobs:
       - name: Notify Telegram on AI Error
         if: always() && steps.ai.outputs.status == 'error'
         # Используйте здесь вместо @dev метку актуально релиза, например @v1
-        # Use the release tag here, not @dev for example @v1        
+        # Use the release tag here, not @dev for example @v1
         uses: Val-d-emar/telegram-issues-notifications@dev
         with:
           bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
           user_map: ${{ secrets.TELEGRAM_USER_MAP }}
           language: "ru"
-          max_body_length: "1000"
+          max_body_length: "500"
           override_event_name: "issue_comment"
           override_action: "created"
           override_actor: "AI Error (${{ steps.ai.outputs.provider || 'unknown' }})"

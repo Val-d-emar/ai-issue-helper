@@ -58,26 +58,45 @@ fetch_issue_comments_json() {
   gh api --paginate --slurp "repos/${repo}/issues/${issue_number}/comments?per_page=100" | jq 'add // []'
 }
 
+# Глобальные поля последнего опубликованного комментария (читаются в main.sh без subshell)
+# shellcheck disable=SC2034
+POSTED_COMMENT_ID=""
+# shellcheck disable=SC2034
+POSTED_COMMENT_URL=""
+
+# --- сохраняем ID и html_url созданного комментария ---
 post_issue_comment() {
   local repo="$1"
   local issue_number="$2"
   local body="$3"
 
+  POSTED_COMMENT_ID=""
+  POSTED_COMMENT_URL=""
+
   # В режиме dry-run не отправляем POST в GitHub, а печатаем готовый комментарий в терминал
   local dry_run="${AI_DRY_RUN:-false}"
   if [[ "${dry_run,,}" == "true" ]]; then
+    POSTED_COMMENT_ID="0"
+    POSTED_COMMENT_URL="https://github.com/${repo}/issues/${issue_number}#dry-run-comment"
     printf '\n========== [DRY-RUN] Comment to %s#%s ==========\n%s\n==================================================\n' \
       "$repo" "$issue_number" "$body"
     return 0
   fi
 
-  local tmp_file
+  local tmp_file resp_json
   tmp_file="$(mktemp)"
-  printf '%s' "$body" >"$tmp_file"
-  gh api "repos/${repo}/issues/${issue_number}/comments" \
+  printf '%s' "$body" > "$tmp_file"
+  if ! resp_json="$(gh api "repos/${repo}/issues/${issue_number}/comments" \
     --method POST \
-    -F "body=@${tmp_file}" >/dev/null
+    -F "body=@${tmp_file}")"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
   rm -f "$tmp_file"
+  # shellcheck disable=SC2034
+  POSTED_COMMENT_ID="$(printf '%s' "$resp_json" | jq -r '.id // empty')"
+  # shellcheck disable=SC2034
+  POSTED_COMMENT_URL="$(printf '%s' "$resp_json" | jq -r '.html_url // empty')"
 }
 
 # Загрузка документа архитектуры:
@@ -100,6 +119,7 @@ load_architecture_context() {
     local d_repo="${BASH_REMATCH[2]}"
     local d_num="${BASH_REMATCH[3]}"
     local gql_json
+    # shellcheck disable=SC2016
     gql_json="$(gh api graphql \
       -F owner="$d_owner" \
       -F name="$d_repo" \
