@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Отключаем Bash 5.2+ patsub_replacement для безопасных подстановок в будущем
+shopt -u patsub_replacement 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./sanitize.sh
@@ -112,8 +114,10 @@ main() {
   fi
 
   # --- проверка github_token до первого вызова gh api ---
+  # --- очищаем GH_TOKEN от случайно скопированных пробелов, \r и \n ---
   local gh_token="${GH_TOKEN:-}"
-  if [[ -z "${gh_token//[[:space:]]/}" ]]; then
+  gh_token="${gh_token//[[:space:]]/}"
+  if [[ -z "$gh_token" ]]; then
     local gh_err="Не задан или пуст 'github_token' (GH_TOKEN). Проверьте параметр 'github_token' или имя секрета в workflow."
     echo "::error::${gh_err}"
     set_output "executed" "false"
@@ -126,6 +130,7 @@ main() {
     set_output "response" "$gh_err"
     exit 1
   fi
+  export GH_TOKEN="$gh_token"
 
   # 2. Загружаем СВЕЖЕЕ состояние Issue через API (не полагаемся на устаревший payload)
   local issue_json issue_title issue_body issue_assoc issue_state
@@ -146,9 +151,16 @@ main() {
   fi
 
   # 3. Главный выключатель: тег ?ai в ПЕРВОМ сообщении (issue.body)
-# --- Добавлено: ранняя проверка provider и api_key до загрузки комментариев и архитектуры ---
+  # ранняя проверка provider и api_key до загрузки комментариев и архитектуры ---
+  # --- очищаем токены, провайдера, модель и URL от пробелов, \r и \n ---
+  AI_MODEL="${AI_MODEL:-}"
+  AI_MODEL="${AI_MODEL//[[:space:]]/}"
+  AI_API_BASE_URL="${AI_API_BASE_URL:-}"
+  AI_API_BASE_URL="${AI_API_BASE_URL//[[:space:]]/}"
+
   local raw_provider="${AI_PROVIDER:-}"
-  if [[ -z "${raw_provider//[[:space:]]/}" ]]; then
+  raw_provider="${raw_provider//[[:space:]]/}"
+  if [[ -z "$raw_provider" ]]; then
     fail_or_warn "Не задан обязательный параметр \`provider\` (переменная пуста — проверьте \`vars.*\` или \`with.provider\` в workflow; ожидается: deepseek | openai | claude | openai_compatible)." "$repo" "$issue_number"
   fi
 
@@ -158,7 +170,8 @@ main() {
   fi
 
   local raw_api_key="${AI_API_KEY:-}"
-  if [[ -z "${raw_api_key//[[:space:]]/}" ]]; then
+  raw_api_key="${raw_api_key//[[:space:]]/}"
+  if [[ -z "$raw_api_key" ]]; then
     fail_or_warn "Не задан обязательный параметр \`api_key\` для провайдера \`${provider}\` (возможно, секрет не создан в репозитории или опечатка в имени \`secrets.*\` в workflow)." "$repo" "$issue_number"
   fi
 
