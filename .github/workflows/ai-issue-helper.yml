@@ -56,7 +56,7 @@ jobs:
           chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
           user_map: ${{ secrets.TELEGRAM_USER_MAP }}
           language: "ru"
-          max_body_length: "1500"
+          max_body_length: "500"
           override_event_name: "issue_comment"
           override_action: "created"
           override_actor: "AI (${{ steps.ai.outputs.model || steps.ai.outputs.provider }})"
@@ -74,7 +74,7 @@ jobs:
           chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
           user_map: ${{ secrets.TELEGRAM_USER_MAP }}
           language: "ru"
-          max_body_length: "1000"
+          max_body_length: "500"
           override_event_name: "issue_comment"
           override_action: "created"
           override_actor: "AI Error (${{ steps.ai.outputs.provider || 'unknown' }})"
