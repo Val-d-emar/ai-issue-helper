@@ -1,5 +1,6 @@
 name: AI Issue Helper
-
+# ПРЕДУПРЕЖДЕНИЕ: этот файл здесь для отладки, используйте его как образец только с пониманием того, что вы делаете
+# WARNING: this file is here for debugging, use it as a sample only with an understanding of what you are doing
 on:
   issues:
     # opened — анализ при создании, если есть AI_TRIGGER_TAG
@@ -26,7 +27,9 @@ jobs:
       issues: write        # нужно для чтения issue/комментариев и публикации ответа
       discussions: read    # нужно, если architecture_ref указывает на GitHub Discussions
     steps:
+      # --- id: ai для передачи outputs в Telegram-экшен ---
       - name: Run AI Issue Helper
+        id: ai
         # Используйте здесь вместо @dev метку актуально релиза, например @v1
         # Use the release tag here, not @dev for example @v1
         uses: Val-d-emar/ai-issue-helper@dev
@@ -41,3 +44,39 @@ jobs:
           architecture_ref: ${{ vars.AI_ARCH_REF }}
           reasoning_effort: ${{ vars.AI_REASONING_EFFORT || 'high' }}
           blocking: ${{ vars.REVIEW_BLOCKING || 'false' }}
+
+      # --- уведомление в Telegram только если AI реально ответил ---
+      - name: Notify Telegram on AI Reply
+        if: steps.ai.outputs.executed == 'true'
+        # Используйте здесь вместо @dev метку актуально релиза, например @v1
+        # Use the release tag here, not @dev for example @v1
+        uses: Val-d-emar/telegram-issues-notifications@dev
+        with:
+          bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
+          user_map: ${{ secrets.TELEGRAM_USER_MAP }}
+          language: "ru"
+          max_body_length: "1500"
+          override_event_name: "issue_comment"
+          override_action: "created"
+          override_actor: "AI (${{ steps.ai.outputs.model || steps.ai.outputs.provider }})"
+          override_body: ${{ steps.ai.outputs.response }}
+          override_url: ${{ steps.ai.outputs.comment_url }}
+
+      # --- алерт в Telegram, если при вызове AI произошла ошибка ---
+      - name: Notify Telegram on AI Error
+        if: always() && steps.ai.outputs.status == 'error'
+        # Используйте здесь вместо @dev метку актуально релиза, например @v1
+        # Use the release tag here, not @dev for example @v1        
+        uses: Val-d-emar/telegram-issues-notifications@dev
+        with:
+          bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat_id: ${{ secrets.TELEGRAM_GROUP_ID }}
+          user_map: ${{ secrets.TELEGRAM_USER_MAP }}
+          language: "ru"
+          max_body_length: "1000"
+          override_event_name: "issue_comment"
+          override_action: "created"
+          override_actor: "AI Error (${{ steps.ai.outputs.provider || 'unknown' }})"
+          override_body: ${{ steps.ai.outputs.response }}
+          override_url: ${{ steps.ai.outputs.comment_url }}
