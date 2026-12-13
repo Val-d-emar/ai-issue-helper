@@ -1254,7 +1254,8 @@ ${safe_approved_files}"
 2. Не выдумывай содержимое файлов, классы и API, которых нет в переданном контексте. Если данных не хватает — прямо укажи это.
 3. Пиши лаконично, структурированно (Markdown), ориентируйся на практическую разработку.
 4. Имена файлов, модулей, классов, API и команд оставляй на языке оригинала (не переводи).
-5. Если для точной постановки или декомпозиции критически не хватает 1–4 конкретных файлов (и не стоит запрет ${disallow_tag}), оцени их размер по дереву файлов и в самом конце ответа оформи блок ровно в таком формате:
+5. Если приводишь примеры Markdown-файлов, содержащие блоки кода с тремя бэктиками, используй для внешнего блока четыре бэктика (\`\`\`\`markdown ... \`\`\`\`), чтобы разметка не закрывалась раньше времени.
+6. Если для точной постановки или декомпозиции критически не хватает 1–4 конкретных файлов (и не стоит запрет ${disallow_tag}), оцени их размер по дереву файлов и в самом конце ответа оформи блок ровно в таком формате:
 ### Запрос доступа к файлам
 Удалите лишние строки и ответьте с тегом \`${allow_tag}\` (или \`${disallow_tag}\`, чтобы продолжить без чтения файлов):
 - \`путь/к/файлу\`
@@ -1365,6 +1366,9 @@ EOF
   local footer
   footer="---"$'\n'"_${context_meta} | Провайдер: \`${provider}\`${AI_MODEL:+ (\`${AI_MODEL}\`)}. Чтобы отключить помощника для этой задачи, удалите тег \`${AI_TRIGGER_TAG}\` из первого сообщения._"
 
+  # Гарантируем, что блоки кода закрыты и не поглотят подвал и сервисный маркер
+  llm_response="$(ensure_balanced_code_fences "$llm_response")"
+
   local public_body final_body req_files_marker=""
   public_body="${header}"$'\n\n'"${llm_response}${arch_footer}${secret_note}"$'\n\n'"${footer}"
 
@@ -1397,7 +1401,47 @@ EOF
   set_output "response" "$public_body"
 }
 
-main "$@"
+# --- автобалансировка блоков кода (защита подвала и маркеров от поглощения) ---
+ensure_balanced_code_fences() {
+  local text="$1"
+  local fence_char="" fence_len=0
+  local line trimmed
+  local regex_open='^(`{3,}|~{3,})'
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    if [[ -z "$fence_char" ]]; then
+      # Вне блока кода: проверяем открытие (3+ бэктика или 3+ тильды)
+      if [[ "$trimmed" =~ $regex_open ]]; then
+        local match="${BASH_REMATCH[1]}"
+        fence_char="${match:0:1}"
+        fence_len="${#match}"
+      fi
+    else
+      # Внутри блока кода: закрывающая строка содержит только fence_char (не меньше длины открытия)
+      local regex_close="^(${fence_char}{${fence_len},})[[:space:]]*$"
+      if [[ "$trimmed" =~ $regex_close ]]; then
+        fence_char=""
+        fence_len=0
+      fi
+    fi
+  done <<<"$text"
+
+  if [[ -n "$fence_char" ]]; then
+    # Обнаружен незакрытый блок: принудительно закрываем перед подвалом
+    local closing=""
+    printf -v closing '%*s' "$fence_len" ''
+    closing="${closing// /$fence_char}"
+    printf '%s\n%s' "$text" "$closing"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+# --- выполнять main только при прямом запуске скрипта, а не при source:
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
 </file>
 
 <file path="scripts/providers.sh">
