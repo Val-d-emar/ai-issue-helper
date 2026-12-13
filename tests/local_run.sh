@@ -49,7 +49,7 @@ trap 'rm -f "$EVENT_FILE" "$OUTPUT_FILE"' EXIT
 
 if [[ "$LOCAL_MODE" == "initial" ]]; then
   export GITHUB_EVENT_NAME="issues"
-  jq -n --argjson num "$ISSUE_NUMBER" '{action: "opened", issue: {number: $num}}' > "$EVENT_FILE"
+  jq -n --argjson num "$ISSUE_NUMBER" '{action: "opened", issue: {number: $num}}' >"$EVENT_FILE"
 elif [[ "$LOCAL_MODE" == "discussion" ]]; then
   export GITHUB_EVENT_NAME="issue_comment"
   jq -n --argjson num "$ISSUE_NUMBER" '{
@@ -60,7 +60,7 @@ elif [[ "$LOCAL_MODE" == "discussion" ]]; then
       author_association: "OWNER",
       body: "local test comment"
     }
-  }' > "$EVENT_FILE"
+  }' >"$EVENT_FILE"
 else
   echo "ERROR: LOCAL_MODE должен быть 'initial' или 'discussion' (получено: '${LOCAL_MODE}')" >&2
   exit 1

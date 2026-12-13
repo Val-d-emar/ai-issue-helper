@@ -121,7 +121,7 @@ assert_rc "запрещён NONE" 1 is_allowed_association "NONE" "OWNER,MEMBER,
 echo "=== 4. Тесты load_architecture_context (mock gh) ==="
 MOCK_GH_LOG="${TMP_DIR}/gh_calls.log"
 gh() {
-  printf '%s\n' "$*" >> "$MOCK_GH_LOG"
+  printf '%s\n' "$*" >>"$MOCK_GH_LOG"
   if [[ "${1:-}" == "api" && "${2:-}" == "graphql" ]]; then
     cat <<'JSON'
 {"data":{"repository":{"discussion":{"title":"Arch v2","url":"https://github.com/Val-d-emar/demo/discussions/42","body":"Core design","comments":{"nodes":[{"author":{"login":"Val-d-emar"},"body":"Use gRPC"}]}}}}}
@@ -136,7 +136,7 @@ assert_contains "Discussion: вытянут заголовок" "Arch v2" "$disc
 assert_contains "Discussion: вытянут комментарий" "Use gRPC" "$disc_out"
 assert_contains "Discussion: вызван graphql" "api graphql" "$(cat "$MOCK_GH_LOG")"
 
-: > "$MOCK_GH_LOG"
+: >"$MOCK_GH_LOG"
 file_out="$(load_architecture_context "docs/ARCHITECTURE.md" "Val-d-emar/demo")"
 assert_contains "Repo file: получен контент" "Layer A -> Layer B" "$file_out"
 assert_contains "Repo file: верный REST endpoint" "repos/Val-d-emar/demo/contents/docs/ARCHITECTURE.md" "$(cat "$MOCK_GH_LOG")"
@@ -151,30 +151,42 @@ MOCK_EMPTY_WITH_USAGE="false"
 
 curl() {
   local out_file="" req_src="" url=""
-  : > "$MOCK_CURL_HEADERS"
+  : >"$MOCK_CURL_HEADERS"
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -o) out_file="$2"; shift 2 ;;
-      -H) printf '%s\n' "$2" >> "$MOCK_CURL_HEADERS"; shift 2 ;;
-      -d) req_src="${2#@}"; shift 2 ;;
-      -X|-w|--max-time) shift 2 ;;
-      -sS) shift ;;
-      http*) url="$1"; shift ;;
-      *) shift ;;
+    -o)
+      out_file="$2"
+      shift 2
+      ;;
+    -H)
+      printf '%s\n' "$2" >>"$MOCK_CURL_HEADERS"
+      shift 2
+      ;;
+    -d)
+      req_src="${2#@}"
+      shift 2
+      ;;
+    -X | -w | --max-time) shift 2 ;;
+    -sS) shift ;;
+    http*)
+      url="$1"
+      shift
+      ;;
+    *) shift ;;
     esac
   done
 
-  printf '%s' "$url" > "$MOCK_CURL_URL"
+  printf '%s' "$url" >"$MOCK_CURL_URL"
   if [[ -n "$req_src" && -f "$req_src" ]]; then
     cp "$req_src" "$MOCK_CURL_REQ"
   fi
 
   if [[ "${MOCK_EMPTY_WITH_USAGE}" == "true" ]]; then
-    printf '{"choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"prompt_tokens":10,"completion_tokens":4096,"completion_tokens_details":{"reasoning_tokens":4096}}}' > "$out_file"
+    printf '{"choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"prompt_tokens":10,"completion_tokens":4096,"completion_tokens_details":{"reasoning_tokens":4096}}}' >"$out_file"
   elif [[ "$url" == *"/v1/messages"* ]]; then
-    printf '{"stop_reason":"end_turn","content":[{"type":"text","text":"Ответ Claude"}]}' > "$out_file"
+    printf '{"stop_reason":"end_turn","content":[{"type":"text","text":"Ответ Claude"}]}' >"$out_file"
   else
-    printf '{"choices":[{"finish_reason":"stop","message":{"content":"Ответ OpenAI/DeepSeek"}}]}' > "$out_file"
+    printf '{"choices":[{"finish_reason":"stop","message":{"content":"Ответ OpenAI/DeepSeek"}}]}' >"$out_file"
   fi
   printf '%s' "$MOCK_HTTP_CODE"
 }
@@ -264,7 +276,7 @@ unset -f gh
 
 # Поднимаем временные исполняемые заглушки gh/curl в PATH для сквозного теста main.sh
 mkdir -p "${TMP_DIR}/bin"
-cat <<'EOF' > "${TMP_DIR}/bin/gh"
+cat <<'EOF' >"${TMP_DIR}/bin/gh"
 #!/usr/bin/env bash
 case "$*" in
   *"--method POST"*)
@@ -279,7 +291,7 @@ case "$*" in
 esac
 EOF
 
-cat <<'EOF' > "${TMP_DIR}/bin/curl"
+cat <<'EOF' >"${TMP_DIR}/bin/curl"
 #!/usr/bin/env bash
 out_file=""
 while [[ $# -gt 0 ]]; do
@@ -295,46 +307,46 @@ chmod +x "${TMP_DIR}/bin/gh" "${TMP_DIR}/bin/curl"
 
 bot_event="${TMP_DIR}/bot_event.json"
 bot_out="${TMP_DIR}/bot_out.txt"
-printf '{"issue":{"number":1},"comment":{"user":{"type":"Bot","login":"github-actions[bot]"},"body":"hi","author_association":"NONE"}}' > "$bot_event"
+printf '{"issue":{"number":1},"comment":{"user":{"type":"Bot","login":"github-actions[bot]"},"body":"hi","author_association":"NONE"}}' >"$bot_event"
 
 GITHUB_EVENT_NAME="issue_comment" \
-GITHUB_REPOSITORY="Val-d-emar/demo" \
-GITHUB_EVENT_PATH="$bot_event" \
-GITHUB_OUTPUT="$bot_out" \
-AI_PROVIDER="deepseek" \
-AI_MODEL="" \
-AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
-AI_BLOCKING="false" \
-bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$bot_event" \
+  GITHUB_OUTPUT="$bot_out" \
+  AI_PROVIDER="deepseek" \
+  AI_MODEL="" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_BLOCKING="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
 
 assert_contains "Bot skip: status=skipped" "status=skipped" "$(cat "$bot_out")"
 assert_contains "Bot skip: executed=false" "executed=false" "$(cat "$bot_out")"
 
 e2e_event="${TMP_DIR}/e2e_event.json"
 e2e_out="${TMP_DIR}/e2e_out.txt"
-printf '{"action":"opened","issue":{"number":1}}' > "$e2e_event"
+printf '{"action":"opened","issue":{"number":1}}' >"$e2e_event"
 
 PATH="${TMP_DIR}/bin:${PATH}" \
-GH_TOKEN="fake-gh-token" \
-GITHUB_EVENT_NAME="issues" \
-GITHUB_REPOSITORY="Val-d-emar/demo" \
-GITHUB_EVENT_PATH="$e2e_event" \
-GITHUB_OUTPUT="$e2e_out" \
-AI_PROVIDER="deepseek" \
-AI_API_KEY="fake-key" \
-AI_MODEL="" \
-AI_API_BASE_URL="" \
-AI_ARCH_REF="" \
-AI_TRIGGER_TAG="?ai" \
-AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
-AI_REASONING_EFFORT="high" \
-AI_MAX_TOKENS="" \
-AI_MAX_ARCH_CHARS="24000" \
-AI_MAX_COMMENTS="25" \
-AI_LANGUAGE="Russian" \
-AI_BLOCKING="true" \
-AI_DRY_RUN="false" \
-bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issues" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$e2e_event" \
+  GITHUB_OUTPUT="$e2e_out" \
+  AI_PROVIDER="deepseek" \
+  AI_API_KEY="fake-key" \
+  AI_MODEL="" \
+  AI_API_BASE_URL="" \
+  AI_ARCH_REF="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_REASONING_EFFORT="high" \
+  AI_MAX_TOKENS="" \
+  AI_MAX_ARCH_CHARS="24000" \
+  AI_MAX_COMMENTS="25" \
+  AI_LANGUAGE="Russian" \
+  AI_BLOCKING="true" \
+  AI_DRY_RUN="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
 
 e2e_content="$(cat "$e2e_out")"
 assert_contains "E2E outputs: executed=true" "executed=true" "$e2e_content"
@@ -371,18 +383,18 @@ assert_contains "Пустой GH_TOKEN: status=error в output" "status=error" "
 prov_stdout="${TMP_DIR}/prov_stdout.txt"
 prov_out="${TMP_DIR}/prov_out.txt"
 PATH="${TMP_DIR}/bin:${PATH}" \
-GH_TOKEN="fake-gh-token" \
-GITHUB_EVENT_NAME="issues" \
-GITHUB_REPOSITORY="Val-d-emar/demo" \
-GITHUB_EVENT_PATH="$e2e_event" \
-GITHUB_OUTPUT="$prov_out" \
-AI_PROVIDER="" \
-AI_API_KEY="fake-key" \
-AI_MODEL="" \
-AI_TRIGGER_TAG="?ai" \
-AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
-AI_BLOCKING="false" \
-bash "${ROOT_DIR}/scripts/main.sh" >"$prov_stdout" 2>&1
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issues" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$e2e_event" \
+  GITHUB_OUTPUT="$prov_out" \
+  AI_PROVIDER="" \
+  AI_API_KEY="fake-key" \
+  AI_MODEL="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_BLOCKING="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >"$prov_stdout" 2>&1
 
 assert_contains "Пустой provider: аннотация ::warning::" "::warning::" "$(cat "$prov_stdout")"
 assert_contains "Пустой provider: понятный текст" "provider" "$(cat "$prov_stdout")"
@@ -391,18 +403,18 @@ assert_contains "Пустой provider: status=error в output" "status=error" "
 key_stdout="${TMP_DIR}/key_stdout.txt"
 key_out="${TMP_DIR}/key_out.txt"
 PATH="${TMP_DIR}/bin:${PATH}" \
-GH_TOKEN="fake-gh-token" \
-GITHUB_EVENT_NAME="issues" \
-GITHUB_REPOSITORY="Val-d-emar/demo" \
-GITHUB_EVENT_PATH="$e2e_event" \
-GITHUB_OUTPUT="$key_out" \
-AI_PROVIDER="deepseek" \
-AI_API_KEY="" \
-AI_MODEL="" \
-AI_TRIGGER_TAG="?ai" \
-AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
-AI_BLOCKING="false" \
-bash "${ROOT_DIR}/scripts/main.sh" >"$key_stdout" 2>&1
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issues" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$e2e_event" \
+  GITHUB_OUTPUT="$key_out" \
+  AI_PROVIDER="deepseek" \
+  AI_API_KEY="" \
+  AI_MODEL="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_BLOCKING="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >"$key_stdout" 2>&1
 
 assert_contains "Пустой api_key: аннотация ::warning::" "::warning::" "$(cat "$key_stdout")"
 assert_contains "Пустой api_key: подсказка про secrets.*" "secrets." "$(cat "$key_stdout")"
@@ -410,6 +422,6 @@ assert_contains "Пустой api_key: status=error в output" "status=error" "$
 assert_contains "Пустой api_key: executed=false" "executed=false" "$(cat "$key_out")"
 
 echo "=== ИТОГ: PASS=${PASS_COUNT}, FAIL=${FAIL_COUNT} ==="
-if (( FAIL_COUNT > 0 )); then
+if ((FAIL_COUNT > 0)); then
   exit 1
 fi

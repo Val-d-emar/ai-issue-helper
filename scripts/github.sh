@@ -29,7 +29,7 @@ has_trigger_tag() {
 
   # чистый bash + here-string (<<<) без пайпа и гонки SIGPIPE ---
   body="${body//$'\r'/}"
-  grep -qiE "${left_bound}${escaped_tag}${right_bound}" <<< "$body"
+  grep -qiE "${left_bound}${escaped_tag}${right_bound}" <<<"$body"
 }
 
 is_allowed_association() {
@@ -85,7 +85,7 @@ post_issue_comment() {
 
   local tmp_file resp_json
   tmp_file="$(mktemp)"
-  printf '%s' "$body" > "$tmp_file"
+  printf '%s' "$body" >"$tmp_file"
   if ! resp_json="$(gh api "repos/${repo}/issues/${issue_number}/comments" \
     --method POST \
     -F "body=@${tmp_file}")"; then

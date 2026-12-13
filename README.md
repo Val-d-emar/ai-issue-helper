@@ -51,9 +51,9 @@ jobs:
       (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     permissions:
-      contents: read       # required if architecture_ref points to a repo file
-      issues: write        # required to read issues/comments and post replies
-      discussions: read    # required if architecture_ref points to GitHub Discussions
+      contents: read # required if architecture_ref points to a repo file
+      issues: write # required to read issues/comments and post replies
+      discussions: read # required if architecture_ref points to GitHub Discussions
     steps:
       - name: Run AI Issue Helper
         uses: Val-d-emar/ai-issue-helper@v1
@@ -74,35 +74,35 @@ jobs:
 
 ### Inputs
 
-| Input | Default | Description |
-| :--- | :--- | :--- |
-| `provider` | `deepseek` | `deepseek`, `openai`, `claude`, or `openai_compatible` (aliases supported) |
-| `api_key` | *(required)* | Provider API key |
-| `model` | `""` | Model ID (auto-selected per provider if omitted) |
-| `api_base_url` | `""` | Custom API base URL (required for `openai_compatible`) |
-| `architecture_ref` | `""` | Repo file path, `blob` URL, or GitHub Discussion URL |
-| `github_token` | `${{ github.token }}` | Token for reading context and posting comments |
-| `trigger_tag` | `?ai` | Trigger tag in `issue.body` |
-| `allowed_associations` | `OWNER,MEMBER,COLLABORATOR` | Allowed `author_association` values |
-| `reasoning_effort` | `high` | Reasoning effort (`medium`, `high`, `max`, or empty to omit) |
-| `max_tokens` | `4096` | Max output tokens |
-| `max_arch_chars` | `24000` | Max characters read from architecture doc |
-| `max_comments` | `25` | Max recent comments included in discussion context |
-| `language` | `Russian` | Response language |
-| `blocking` | `false` | Fail workflow on API/network error if `true` |
+| Input                  | Default                     | Description                                                                |
+| :--------------------- | :-------------------------- | :------------------------------------------------------------------------- |
+| `provider`             | `deepseek`                  | `deepseek`, `openai`, `claude`, or `openai_compatible` (aliases supported) |
+| `api_key`              | _(required)_                | Provider API key                                                           |
+| `model`                | `""`                        | Model ID (auto-selected per provider if omitted)                           |
+| `api_base_url`         | `""`                        | Custom API base URL (required for `openai_compatible`)                     |
+| `architecture_ref`     | `""`                        | Repo file path, `blob` URL, or GitHub Discussion URL                       |
+| `github_token`         | `${{ github.token }}`       | Token for reading context and posting comments                             |
+| `trigger_tag`          | `?ai`                       | Trigger tag in `issue.body`                                                |
+| `allowed_associations` | `OWNER,MEMBER,COLLABORATOR` | Allowed `author_association` values                                        |
+| `reasoning_effort`     | `high`                      | Reasoning effort (`medium`, `high`, `max`, or empty to omit)               |
+| `max_tokens`           | `4096`                      | Max output tokens                                                          |
+| `max_arch_chars`       | `24000`                     | Max characters read from architecture doc                                  |
+| `max_comments`         | `25`                        | Max recent comments included in discussion context                         |
+| `language`             | `Russian`                   | Response language                                                          |
+| `blocking`             | `false`                     | Fail workflow on API/network error if `true`                               |
 
 ### Outputs
 
-| Output | Description |
-| :--- | :--- |
-| `executed` | `true` if an LLM request was made, otherwise `false` |
-| `mode` | `initial`, `discussion`, or `skipped` |
-| `status` | `success`, `error`, or `skipped` |
-| `provider` | Normalized provider name (`deepseek`, `openai`, `claude`, `openai_compatible`) |
-| `model` | Explicitly configured model ID (if set) |
-| `comment_id` | Posted GitHub comment ID (empty if skipped or failed before posting) |
-| `comment_url` | Direct HTML URL of the posted GitHub comment |
-| `response` | Full posted comment text without hidden HTML markers (or error message on failure) |
+| Output        | Description                                                                        |
+| :------------ | :--------------------------------------------------------------------------------- |
+| `executed`    | `true` if an LLM request was made, otherwise `false`                               |
+| `mode`        | `initial`, `discussion`, or `skipped`                                              |
+| `status`      | `success`, `error`, or `skipped`                                                   |
+| `provider`    | Normalized provider name (`deepseek`, `openai`, `claude`, `openai_compatible`)     |
+| `model`       | Explicitly configured model ID (if set)                                            |
+| `comment_id`  | Posted GitHub comment ID (empty if skipped or failed before posting)               |
+| `comment_url` | Direct HTML URL of the posted GitHub comment                                       |
+| `response`    | Full posted comment text without hidden HTML markers (or error message on failure) |
 
 ---
 
@@ -154,9 +154,9 @@ jobs:
       (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     permissions:
-      contents: read       # нужно, если architecture_ref указывает на файл в репозитории
-      issues: write        # нужно для чтения issue/комментариев и публикации ответа
-      discussions: read    # нужно, если architecture_ref указывает на GitHub Discussions
+      contents: read # нужно, если architecture_ref указывает на файл в репозитории
+      issues: write # нужно для чтения issue/комментариев и публикации ответа
+      discussions: read # нужно, если architecture_ref указывает на GitHub Discussions
     steps:
       - name: Run AI Issue Helper
         uses: Val-d-emar/ai-issue-helper@v1
@@ -177,35 +177,35 @@ jobs:
 
 ### Параметры (`inputs`)
 
-| Параметр | По умолчанию | Описание |
-| :--- | :--- | :--- |
-| `provider` | `deepseek` | `deepseek`, `openai`, `claude` или `openai_compatible` (поддерживаются алиасы) |
-| `api_key` | *(обязателен)* | API-ключ выбранного провайдера |
-| `model` | `""` | ID модели (если пусто — выбирается дефолт провайдера) |
-| `api_base_url` | `""` | Базовый URL API (обязателен для `openai_compatible`) |
-| `architecture_ref` | `""` | Путь к файлу в репо, `blob`-URL или ссылка на GitHub Discussion |
-| `github_token` | `${{ github.token }}` | Токен GitHub для чтения контекста и постинга комментариев |
-| `trigger_tag` | `?ai` | Тег активации в первом сообщении задачи |
-| `allowed_associations` | `OWNER,MEMBER,COLLABORATOR` | Разрешённые роли авторов |
-| `reasoning_effort` | `high` | Уровень рассуждений (`medium`, `high`, `max` или пусто) |
-| `max_tokens` | `4096` | Лимит токенов ответа модели |
-| `max_arch_chars` | `24000` | Лимит символов документа архитектуры |
-| `max_comments` | `25` | Максимум последних комментариев в контексте |
-| `language` | `Russian` | Язык ответов |
-| `blocking` | `false` | Валить ли job при сбое API (`true`/`false`) |
+| Параметр               | По умолчанию                | Описание                                                                       |
+| :--------------------- | :-------------------------- | :----------------------------------------------------------------------------- |
+| `provider`             | `deepseek`                  | `deepseek`, `openai`, `claude` или `openai_compatible` (поддерживаются алиасы) |
+| `api_key`              | _(обязателен)_              | API-ключ выбранного провайдера                                                 |
+| `model`                | `""`                        | ID модели (если пусто — выбирается дефолт провайдера)                          |
+| `api_base_url`         | `""`                        | Базовый URL API (обязателен для `openai_compatible`)                           |
+| `architecture_ref`     | `""`                        | Путь к файлу в репо, `blob`-URL или ссылка на GitHub Discussion                |
+| `github_token`         | `${{ github.token }}`       | Токен GitHub для чтения контекста и постинга комментариев                      |
+| `trigger_tag`          | `?ai`                       | Тег активации в первом сообщении задачи                                        |
+| `allowed_associations` | `OWNER,MEMBER,COLLABORATOR` | Разрешённые роли авторов                                                       |
+| `reasoning_effort`     | `high`                      | Уровень рассуждений (`medium`, `high`, `max` или пусто)                        |
+| `max_tokens`           | `4096`                      | Лимит токенов ответа модели                                                    |
+| `max_arch_chars`       | `24000`                     | Лимит символов документа архитектуры                                           |
+| `max_comments`         | `25`                        | Максимум последних комментариев в контексте                                    |
+| `language`             | `Russian`                   | Язык ответов                                                                   |
+| `blocking`             | `false`                     | Валить ли job при сбое API (`true`/`false`)                                    |
 
 ### Выходы (`outputs`)
 
-| Выход | Описание |
-| :--- | :--- |
-| `executed` | `true`, если выполнялся запрос к LLM, иначе `false` |
-| `mode` | `initial`, `discussion` или `skipped` |
-| `status` | `success`, `error` или `skipped` |
-| `provider` | Нормализованное имя провайдера (`deepseek`, `openai`, `claude`, `openai_compatible`) |
-| `model` | Явно заданный ID модели (если указан) |
-| `comment_id` | ID созданного комментария на GitHub (или пусто) |
-| `comment_url` | Прямая ссылка (`html_url`) на опубликованный комментарий |
-| `response` | Полный текст комментария без скрытого HTML-маркера (или текст ошибки при сбое) |
+| Выход         | Описание                                                                             |
+| :------------ | :----------------------------------------------------------------------------------- |
+| `executed`    | `true`, если выполнялся запрос к LLM, иначе `false`                                  |
+| `mode`        | `initial`, `discussion` или `skipped`                                                |
+| `status`      | `success`, `error` или `skipped`                                                     |
+| `provider`    | Нормализованное имя провайдера (`deepseek`, `openai`, `claude`, `openai_compatible`) |
+| `model`       | Явно заданный ID модели (если указан)                                                |
+| `comment_id`  | ID созданного комментария на GitHub (или пусто)                                      |
+| `comment_url` | Прямая ссылка (`html_url`) на опубликованный комментарий                             |
+| `response`    | Полный текст комментария без скрытого HTML-маркера (или текст ошибки при сбое)       |
 
 ### Локальная проверка (для разработки)
 
