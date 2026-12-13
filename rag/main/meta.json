@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "mode": "repomix",
+  "branch": "main",
+  "commit_sha": "13381168e17442347daddf2bde8225b22276acc3",
+  "generated_at": "2026-12-13T19:55:47Z",
+  "style": "xml",
+  "artifact": "repomix-output.xml",
+  "compression_level": "full",
+  "tokens": 37069,
+  "max_tokens": 800000,
+  "size_bytes": 146739,
+  "files_count": 19,
+  "truncated": false
+}
