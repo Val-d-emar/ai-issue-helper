@@ -38,6 +38,9 @@ format_http_error() {
   404)
     hint="Endpoint или модель не найдены (проверьте model и api_base_url). "
     ;;
+  413)
+    hint="Запрос слишком большой для лимита/TPM модели (уменьшите max_context_tokens / max_arch_chars / max_comments). "
+    ;;
   429)
     hint="Превышен лимит запросов/токенов (rate limit или квота аккаунта). "
     ;;
@@ -65,10 +68,15 @@ call_llm_provider() {
     return 1
   fi
 
-  local req_file resp_file http_code
+  # --- пишем промпты в файлы для jq --rawfile (обход лимита Linux ARG_MAX = 128 КБ на 800k токенов) ---
+  local req_file resp_file sys_file usr_file http_code
   req_file="$(mktemp)"
   resp_file="$(mktemp)"
-  trap 'rm -f "${req_file:-}" "${resp_file:-}"' RETURN
+  sys_file="$(mktemp)"
+  usr_file="$(mktemp)"
+  trap 'rm -f "${req_file:-}" "${resp_file:-}" "${sys_file:-}" "${usr_file:-}"' RETURN
+  printf '%s' "$system_prompt" >"$sys_file"
+  printf '%s' "$user_prompt" >"$usr_file"
 
   # --- валидация max_tokens (пустое значение = авторежим провайдера) ---
   max_tokens="${max_tokens#"${max_tokens%%[![:space:]]*}"}"
@@ -87,8 +95,8 @@ call_llm_provider() {
     # ---  max_tokens добавляется только если задан явно ---
     jq -n \
       --arg model "$eff_model" \
-      --arg sys "$system_prompt" \
-      --arg usr "$user_prompt" \
+      --rawfile sys "$sys_file" \
+      --rawfile usr "$usr_file" \
       --arg max_tokens "$max_tokens" \
       --arg effort "$reasoning_effort" \
       '{
@@ -141,8 +149,8 @@ call_llm_provider() {
     # --- max_completion_tokens добавляется только если задан явно ---
     jq -n \
       --arg model "$eff_model" \
-      --arg sys "$system_prompt" \
-      --arg usr "$user_prompt" \
+      --rawfile sys "$sys_file" \
+      --rawfile usr "$usr_file" \
       --arg max_tokens "$max_tokens" \
       --arg effort "$reasoning_effort" \
       '{
@@ -190,8 +198,8 @@ call_llm_provider() {
     # Версия 2026-10-21 запрещает temperature/top_p/top_k в payload
     jq -n \
       --arg model "$eff_model" \
-      --arg sys "$system_prompt" \
-      --arg usr "$user_prompt" \
+      --rawfile sys "$sys_file" \
+      --rawfile usr "$usr_file" \
       --argjson max_tokens "$eff_max_tokens" \
       '{
           model: $model,
@@ -241,8 +249,8 @@ call_llm_provider() {
     # --- max_tokens добавляется только если задан явно ---
     jq -n \
       --arg model "$model" \
-      --arg sys "$system_prompt" \
-      --arg usr "$user_prompt" \
+      --rawfile sys "$sys_file" \
+      --rawfile usr "$usr_file" \
       --arg max_tokens "$max_tokens" \
       '{
           model: $model,

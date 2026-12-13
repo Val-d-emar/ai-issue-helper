@@ -26,6 +26,7 @@ Universal composite GitHub Action that helps refine GitHub Issues against your p
   - Pre-flight secret scanning and redaction (`ghp_`, `sk-`, `AKIA`, `Bearer`, private keys).
   - Author trust filter (`allowed_associations`) and bot-loop protection.
   - Non-blocking by default (`blocking: false`).
+- **Branch Autodetection and RAG**: automatically determines the target branch from the task's **Development** section (`linkedBranches` / linked open PR) or the `?branch=...` tag. It pulls the `./rag/<branch>/` bundle from the `ai-rag-db` branch (built via `ci-rag-maker`), provides a compact file tree with sizes, and supports secure access to files via `?allow` / `?disallow` (with convenient Quote reply).
 
 ### Quick Start
 
@@ -90,6 +91,14 @@ jobs:
 | `max_comments`         | `25`                        | Max recent comments included in discussion context                         |
 | `language`             | `Russian`                   | Response language                                                          |
 | `blocking`             | `false`                     | Fail workflow on API/network error if `true`                               |
+| `max_context_tokens`   | `800000`                    | Total context budget in tokens (800,000 for 1M models, 80,000 for 128K)    |
+| `rag_branch`           | `ai-rag-db`                 | Branch with artifacts `./<rag_dir>/<branch>/` (empty to disable)           |
+| `rag_dir`              | `rag`                       | Root folder inside`rag_branch`                                             |
+| `rag_repo`             | `""`                        | External repository `owner/name` for RAG (empty = current repository)      |
+| `rag_token`            | `""`                        | PAT with `Contents: Read` permission for an external private `rag_repo`    |
+| `allow_files_tag`      | `?allow`                    | Tag in the user's comment allowing file reading                            |
+| `disallow_files_tag`   | `?disallow`                 | A tag in the user's comment that prohibits reading files                   |
+| `max_tree_lines`       | `250`                       | Maximum number of lines in the file tree of the branch with sizes          |
 
 ### Outputs
 
@@ -129,6 +138,7 @@ jobs:
   - Закрытому репозиторию не нужно делать `actions/checkout` — файл архитектуры и переписка читаются точечно через `GITHUB_TOKEN`.
   - Pre-flight сканирование и маскирование случайных секретов (`ghp_`, `sk-`, `AKIA`, `Bearer`, приватные ключи).
   - Фильтр доверенных авторов (`allowed_associations`), защита от зацикливания с ботами и неблокирующий режим по умолчанию (`blocking: false`).
+- **Автоопределение ветки и RAG**: автоматически определяет целевую ветку из секции **Development** задачи (`linkedBranches` / связанный открытый PR) или тега `?branch=...`. Подтягивает бандл `./rag/<branch>/` из ветки `ai-rag-db` (собранный через `ci-rag-maker`), передаёт компактное дерево файлов с размерами и поддерживает безопасный доступ к файлам по `?allow` / `?disallow` (с удобным Quote reply).
 
 ### Быстрый старт (подключение к закрытому или открытому репозиторию)
 
@@ -193,6 +203,14 @@ jobs:
 | `max_comments`         | `25`                        | Максимум последних комментариев в контексте                                    |
 | `language`             | `Russian`                   | Язык ответов                                                                   |
 | `blocking`             | `false`                     | Валить ли job при сбое API (`true`/`false`)                                    |
+| `max_context_tokens`   | `800000`                    | Общий бюджет контекста в токенах (800000 для 1M моделей, 80000 для 128K)       |
+| `rag_branch`           | `ai-rag-db`                 | Ветка с артефактами `./<rag_dir>/<branch>/` (пусто для отключения)             |
+| `rag_dir`              | `rag`                       | Корневая папка внутри `rag_branch`                                             |
+| `rag_repo`             | `""`                        | Внешний репозиторий `owner/name` для RAG (пусто = текущий репозиторий)         |
+| `rag_token`            | `""`                        | PAT с правом `Contents: Read` для внешнего приватного `rag_repo`               |
+| `allow_files_tag`      | `?allow`                    | Тег в комментарии пользователя, разрешающий чтение файлов                      |
+| `disallow_files_tag`   | `?disallow`                 | Тег в комментарии пользователя, запрещающий чтение файлов                      |
+| `max_tree_lines`       | `250`                       | Максимум строк в дереве файлов ветки с размерами                               |
 
 ### Выходы (`outputs`)
 

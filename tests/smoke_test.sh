@@ -357,7 +357,8 @@ assert_contains "E2E outputs: comment_url задан" "comment_url=https://githu
 assert_contains "E2E outputs: многострочный heredoc response" "response<<AI_HELPER_EOF_" "$e2e_content"
 assert_contains "E2E outputs: отправитель в заголовке" "## AI Issue Helper (deepseek)" "$e2e_content"
 assert_contains "E2E outputs: есть текст ответа" "Строка 2" "$e2e_content"
-assert_contains "E2E outputs: провайдер вынесен в подвал" "_Провайдер:" "$e2e_content"
+assert_contains "E2E outputs: ветка указана в подвале" "Ветка: \`main\`" "$e2e_content"
+assert_contains "E2E outputs: провайдер вынесен в подвал" "| Провайдер:" "$e2e_content"
 assert_not_contains "E2E outputs: без скрытого HTML-маркера" "<!-- ai-issue-helper:" "$e2e_content"
 
 # --- тесты пустых GH_TOKEN, provider и api_key в main.sh ---
@@ -420,6 +421,246 @@ assert_contains "Пустой api_key: аннотация ::warning::" "::warnin
 assert_contains "Пустой api_key: подсказка про secrets.*" "secrets." "$(cat "$key_stdout")"
 assert_contains "Пустой api_key: status=error в output" "status=error" "$(cat "$key_out")"
 assert_contains "Пустой api_key: executed=false" "executed=false" "$(cat "$key_out")"
+
+echo "=== 7. Тесты Development-ветка, RAG, ?allow/?disallow и бюджет дерева ==="
+
+MOCK_BRANCH_MODE="linked"
+gh() {
+  if [[ "${1:-}" == "api" && "${2:-}" == "graphql" ]]; then
+    case "$MOCK_BRANCH_MODE" in
+    linked)
+      printf '{"data":{"repository":{"defaultBranchRef":{"name":"dev"},"issue":{"linkedBranches":{"nodes":[{"ref":{"name":"feat-ai-issue-helper-rag"}}]},"timelineItems":{"nodes":[]}}}}}'
+      ;;
+    pr)
+      printf '{"data":{"repository":{"defaultBranchRef":{"name":"dev"},"issue":{"linkedBranches":{"nodes":[]},"timelineItems":{"nodes":[{"subject":{"headRefName":"feat-from-pr","state":"OPEN"}}]}}}}}'
+      ;;
+    none)
+      printf '{"data":{"repository":{"defaultBranchRef":{"name":"dev"},"issue":{"linkedBranches":{"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
+      ;;
+    esac
+  fi
+}
+
+resolve_target_branch "Val-d-emar/demo" "10" "Задача ?ai ?branch=feat/manual"
+assert_eq "Branch priority: ?branch= перебивает linkedBranches" "feat/manual" "$RESOLVED_BRANCH"
+assert_eq "Branch source: tag" "tag" "$RESOLVED_BRANCH_SOURCE"
+
+MOCK_BRANCH_MODE="linked"
+resolve_target_branch "Val-d-emar/demo" "10" "Задача ?ai без тега"
+assert_eq "Branch priority: linkedBranches из Development" "feat-ai-issue-helper-rag" "$RESOLVED_BRANCH"
+assert_eq "Branch source: linked_branch" "linked_branch" "$RESOLVED_BRANCH_SOURCE"
+
+MOCK_BRANCH_MODE="pr"
+resolve_target_branch "Val-d-emar/demo" "10" "Задача ?ai без тега"
+assert_eq "Branch priority: CONNECTED_EVENT OPEN PR" "feat-from-pr" "$RESOLVED_BRANCH"
+assert_eq "Branch source: connected_pr" "connected_pr" "$RESOLVED_BRANCH_SOURCE"
+
+MOCK_BRANCH_MODE="none"
+resolve_target_branch "Val-d-emar/demo" "10" "Задача ?ai без тега"
+assert_eq "Branch priority: fallback на defaultBranchRef" "dev" "$RESOLVED_BRANCH"
+assert_eq "Branch source: default_branch" "default_branch" "$RESOLVED_BRANCH_SOURCE"
+unset -f gh
+
+gh() {
+  local last_arg="${*: -1}"
+  if [[ "$last_arg" == *"rag/feat-x/meta.json"* ]]; then
+    return 1
+  elif [[ "$last_arg" == *"rag/dev/meta.json"* ]]; then
+    printf '{"artifact":"repomix-output.xml","compression_level":"compress","tokens":1234,"truncated":false}'
+  elif [[ "$last_arg" == *"rag/dev/repomix-output.xml"* ]]; then
+    printf '<repomix>DEV_RAG_OK</repomix>'
+  else
+    return 1
+  fi
+}
+
+load_rag_context "Val-d-emar/demo" "feat-x" "dev" "ai-rag-db" "rag" "" ""
+assert_eq "RAG fallback: контент загружен с dev" "<repomix>DEV_RAG_OK</repomix>" "$RAG_CONTENT"
+assert_contains "RAG fallback: заметка про fallback на dev" "fallback на \`dev\`" "$RAG_SOURCE_NOTE"
+assert_rc "RAG external repo без rag_token возвращает ошибку" 1 load_rag_context "Val-d-emar/demo" "dev" "dev" "ai-rag-db" "rag" "Val-d-emar/other-rag" ""
+unset -f gh
+
+valid_tree=$'app/models.py\napp/views.py\nbot/delivery.py'
+quote_allow=$'> Чтобы запретить, напишите ?disallow\n> - `app/models.py`\n> - `../../etc/passwd`\n\nОк, ?allow'
+assert_eq "Quote reply: ?allow не путается с > ?disallow" "allow" "$(detect_files_decision "$quote_allow" "?allow" "?disallow")"
+
+q_paths="$(extract_valid_paths_from_tree "$quote_allow" "$valid_tree")"
+assert_eq "Quote reply: только валидный путь app/models.py" "app/models.py" "$q_paths"
+
+disallow_msg=$'Нет, не читай файлы, ?disallow\n(потом может сделаем `?allow`)'
+assert_eq "?disallow в нецитированной строке побеждает бэктики" "disallow" "$(detect_files_decision "$disallow_msg" "?allow" "?disallow")"
+
+bot_comments='[{"body":"Ответ бота\n<!-- ai-issue-helper:requested_files=app/views.py,bot/delivery.py -->"}]'
+from_marker="$(extract_requested_files_from_comments "$bot_comments" "$valid_tree")"
+assert_contains "Короткий ?allow: достаёт app/views.py из маркера бота" "app/views.py" "$from_marker"
+assert_contains "Короткий ?allow: достаёт bot/delivery.py из маркера бота" "bot/delivery.py" "$from_marker"
+
+# Сквозные тесты v1.1 для scripts/main.sh
+mkdir -p "${TMP_DIR}/bin_v11"
+MOCK_COMMENTS_FILE="${TMP_DIR}/v11_comments.json"
+MOCK_POSTED_BODY="${TMP_DIR}/v11_posted.txt"
+MOCK_LLM_REQ="${TMP_DIR}/v11_llm_req.json"
+printf '[]' >"$MOCK_COMMENTS_FILE"
+
+cat <<'EOF' >"${TMP_DIR}/bin_v11/gh"
+#!/usr/bin/env bash
+case "$*" in
+  *"--method POST"*)
+    for a in "$@"; do
+      if [[ "$a" == body=@* ]]; then
+        cp "${a#body=@}" "$MOCK_POSTED_BODY"
+      fi
+    done
+    printf '{"id":777,"html_url":"https://github.com/Val-d-emar/demo/issues/1#issuecomment-777"}\n'
+    ;;
+  *"graphql"*)
+    printf '{"data":{"repository":{"defaultBranchRef":{"name":"dev"},"issue":{"linkedBranches":{"nodes":[{"ref":{"name":"feat-v11"}}]},"timelineItems":{"nodes":[]}}}}}\n'
+    ;;
+  *"git/trees/"*)
+    printf '{"tree":[{"type":"blob","path":"app/models.py","size":120},{"type":"blob","path":"app/views.py","size":200}]}\n'
+    ;;
+  *"rag/feat-v11/meta.json"*)
+    printf '{"artifact":"repomix-output.xml","compression_level":"full","tokens":50,"truncated":false}\n'
+    ;;
+  *"rag/feat-v11/repomix-output.xml"*)
+    printf '<repomix>V11_RAG</repomix>\n'
+    ;;
+  *"contents/app/models.py"*)
+    printf 'class TradeSignal: pass\n'
+    ;;
+  *"/issues/1/comments"*)
+    if [[ "$*" == *"--slurp"* ]]; then
+      jq -s '.' "$MOCK_COMMENTS_FILE"
+    else
+      cat "$MOCK_COMMENTS_FILE"
+    fi
+    ;;
+  *"/issues/1"*)
+    printf '{"title":"T11","body":"Нужно ?ai","author_association":"OWNER","state":"open"}\n'
+    ;;
+esac
+EOF
+
+cat <<'EOF' >"${TMP_DIR}/bin_v11/curl"
+#!/usr/bin/env bash
+out_file=""
+req_file=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out_file="$2"; shift 2 ;;
+    -d) req_file="${2#@}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [[ -n "$req_file" && -f "$req_file" ]]; then
+  cp "$req_file" "$MOCK_LLM_REQ"
+fi
+printf '{"choices":[{"finish_reason":"stop","message":{"content":"### Запрос доступа к файлам\\n- `app/models.py`"}}]}' >"$out_file"
+printf '200'
+EOF
+chmod +x "${TMP_DIR}/bin_v11/gh" "${TMP_DIR}/bin_v11/curl"
+
+v11_init_out="${TMP_DIR}/v11_init_out.txt"
+MOCK_COMMENTS_FILE="$MOCK_COMMENTS_FILE" \
+  MOCK_POSTED_BODY="$MOCK_POSTED_BODY" \
+  MOCK_LLM_REQ="$MOCK_LLM_REQ" \
+  PATH="${TMP_DIR}/bin_v11:${PATH}" \
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issues" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$e2e_event" \
+  GITHUB_OUTPUT="$v11_init_out" \
+  AI_PROVIDER="deepseek" \
+  AI_API_KEY="fake-key" \
+  AI_MODEL="" \
+  AI_API_BASE_URL="" \
+  AI_ARCH_REF="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_REASONING_EFFORT="high" \
+  AI_MAX_TOKENS="" \
+  AI_MAX_ARCH_CHARS="24000" \
+  AI_MAX_COMMENTS="25" \
+  AI_LANGUAGE="Russian" \
+  AI_BLOCKING="true" \
+  AI_DRY_RUN="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+
+v11_posted_init="$(cat "$MOCK_POSTED_BODY")"
+v11_init_out_txt="$(cat "$v11_init_out")"
+assert_contains "v11 initial: сохранён маркер requested_files=app/models.py" "<!-- ai-issue-helper:requested_files=app/models.py -->" "$v11_posted_init"
+assert_contains "v11 initial: ветка feat-v11 в подвале" "Ветка: \`feat-v11\`" "$v11_posted_init"
+assert_contains "v11 initial: RAG в подвале" "RAG: ветка \`feat-v11\`" "$v11_posted_init"
+assert_not_contains "v11 initial: маркер requested_files вырезан из GITHUB_OUTPUT" "requested_files=" "$v11_init_out_txt"
+
+# Готовим переписку с комментарием бота из шага 1 и коротким ответом пользователя ?allow
+jq -n --arg body "$v11_posted_init" '[{user:{login:"github-actions[bot]"},created_at:"2026-12-13T10:00:00Z",body:$body}]' >"$MOCK_COMMENTS_FILE"
+v11_allow_event="${TMP_DIR}/v11_allow_event.json"
+printf '{"action":"created","issue":{"number":1},"comment":{"user":{"type":"User","login":"Val-d-emar"},"author_association":"OWNER","body":"Ок, ?allow"}}' >"$v11_allow_event"
+
+MOCK_COMMENTS_FILE="$MOCK_COMMENTS_FILE" \
+  MOCK_POSTED_BODY="$MOCK_POSTED_BODY" \
+  MOCK_LLM_REQ="$MOCK_LLM_REQ" \
+  PATH="${TMP_DIR}/bin_v11:${PATH}" \
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issue_comment" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$v11_allow_event" \
+  AI_PROVIDER="deepseek" \
+  AI_API_KEY="fake-key" \
+  AI_MODEL="" \
+  AI_API_BASE_URL="" \
+  AI_ARCH_REF="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_REASONING_EFFORT="high" \
+  AI_MAX_TOKENS="" \
+  AI_MAX_ARCH_CHARS="24000" \
+  AI_MAX_COMMENTS="25" \
+  AI_LANGUAGE="Russian" \
+  AI_BLOCKING="true" \
+  AI_DRY_RUN="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+
+v11_llm_prompt="$(jq -r '.messages[1].content' "$MOCK_LLM_REQ")"
+v11_posted_allow="$(cat "$MOCK_POSTED_BODY")"
+assert_contains "v11 ?allow: содержимое app/models.py ушло в LLM" "class TradeSignal: pass" "$v11_llm_prompt"
+assert_contains "v11 ?allow: RAG ушёл в LLM" "V11_RAG" "$v11_llm_prompt"
+assert_contains "v11 ?allow: Прочитаны файлы в подвале" "Прочитаны файлы: \`app/models.py\`" "$v11_posted_allow"
+
+# Тест ?disallow + крошечного бюджета (дерево файлов должно быть пропущено, а не переполнить окно)
+v11_disallow_event="${TMP_DIR}/v11_disallow_event.json"
+printf '{"action":"created","issue":{"number":1},"comment":{"user":{"type":"User","login":"Val-d-emar"},"author_association":"OWNER","body":"Нет, ?disallow"}}' >"$v11_disallow_event"
+
+MOCK_COMMENTS_FILE="$MOCK_COMMENTS_FILE" \
+  MOCK_POSTED_BODY="$MOCK_POSTED_BODY" \
+  MOCK_LLM_REQ="$MOCK_LLM_REQ" \
+  PATH="${TMP_DIR}/bin_v11:${PATH}" \
+  GH_TOKEN="fake-gh-token" \
+  GITHUB_EVENT_NAME="issue_comment" \
+  GITHUB_REPOSITORY="Val-d-emar/demo" \
+  GITHUB_EVENT_PATH="$v11_disallow_event" \
+  AI_PROVIDER="deepseek" \
+  AI_API_KEY="fake-key" \
+  AI_MODEL="" \
+  AI_API_BASE_URL="" \
+  AI_ARCH_REF="" \
+  AI_TRIGGER_TAG="?ai" \
+  AI_ALLOWED_ASSOCIATIONS="OWNER,MEMBER,COLLABORATOR" \
+  AI_REASONING_EFFORT="high" \
+  AI_MAX_TOKENS="" \
+  AI_MAX_ARCH_CHARS="24000" \
+  AI_MAX_COMMENTS="25" \
+  AI_MAX_CONTEXT_TOKENS="1200" \
+  AI_LANGUAGE="Russian" \
+  AI_BLOCKING="true" \
+  AI_DRY_RUN="false" \
+  bash "${ROOT_DIR}/scripts/main.sh" >/dev/null
+
+v11_disallow_prompt="$(jq -r '.messages[1].content' "$MOCK_LLM_REQ")"
+assert_contains "v11 ?disallow: в промпт ушёл запрет" "ОТКЛОНИЛ доступ" "$v11_disallow_prompt"
+assert_not_contains "v11 ?disallow: app/models.py не читался" "class TradeSignal: pass" "$v11_disallow_prompt"
+assert_contains "v11 бюджет: дерево пропущено при малом окне" "исчерпан бюджет контекста" "$v11_disallow_prompt"
 
 echo "=== ИТОГ: PASS=${PASS_COUNT}, FAIL=${FAIL_COUNT} ==="
 if ((FAIL_COUNT > 0)); then
