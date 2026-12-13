@@ -86,6 +86,39 @@ outputs:
   response:
     description: "Full posted AI comment text without hidden HTML markers (or error message on failure)"
     value: ${{ steps.run_helper.outputs.response }}
+  # --- RAG-контекст ветки, max_context_tokens и теги ?allow / ?disallow ---
+  allow_files_tag:
+    description: "Tag in user comment that approves reading requested repository files"
+    required: false
+    default: "?allow"
+  disallow_files_tag:
+    description: "Tag in user comment that declines reading additional repository files"
+    required: false
+    default: "?disallow"
+  rag_branch:
+    description: "Branch storing ./<rag_dir>/<branch>/ artifacts (empty to disable RAG loading)"
+    required: false
+    default: "ai-rag-db"
+  rag_dir:
+    description: "Root folder inside rag_branch containing per-branch RAG bundles"
+    required: false
+    default: "rag"
+  rag_repo:
+    description: "External repository 'owner/name' storing RAG artifacts (empty = current repository)"
+    required: false
+    default: ""
+  rag_token:
+    description: "PAT with Contents: Read (required only when rag_repo points to another private repository)"
+    required: false
+    default: ""
+  max_context_tokens:
+    description: "Total prompt context budget in tokens (e.g. 800000 for 1M models, 80000 for 128K models)"
+    required: false
+    default: "800000"
+  max_tree_lines:
+    description: "Max file paths included in the branch tree summary"
+    required: false
+    default: "250"
 
 runs:
   using: "composite"
@@ -108,5 +141,13 @@ runs:
         AI_MAX_COMMENTS: ${{ inputs.max_comments }}
         AI_LANGUAGE: ${{ inputs.language }}
         AI_BLOCKING: ${{ inputs.blocking }}
+        AI_ALLOW_FILES_TAG: ${{ inputs.allow_files_tag }}
+        AI_DISALLOW_FILES_TAG: ${{ inputs.disallow_files_tag }}
+        AI_RAG_BRANCH: ${{ inputs.rag_branch }}
+        AI_RAG_DIR: ${{ inputs.rag_dir }}
+        AI_RAG_REPO: ${{ inputs.rag_repo }}
+        AI_RAG_TOKEN: ${{ inputs.rag_token }}
+        AI_MAX_CONTEXT_TOKENS: ${{ inputs.max_context_tokens }}
+        AI_MAX_TREE_LINES: ${{ inputs.max_tree_lines }}
       run: |
         bash "${GITHUB_ACTION_PATH}/scripts/main.sh"
