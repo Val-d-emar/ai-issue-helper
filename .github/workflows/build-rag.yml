@@ -1,0 +1,38 @@
+name: Build Branch RAG
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: "Branch to package into RAG (leave empty for current)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ci-rag-maker-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  rag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+        with:
+          # Для корректного разрешения ветки берем выбранный ref
+          ref: ${{ inputs.source_branch || github.ref }}
+          persist-credentials: false
+
+      - name: Generate and publish RAG bundle
+        uses: Val-d-emar/ci-rag-maker@v1
+        with:
+          mode: "repomix"
+          max_tokens: "800000"
+          source_branch: ${{ inputs.source_branch }}
+          target_branch: "ai-rag-db"
+          rag_dir: "rag"
