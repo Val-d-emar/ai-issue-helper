@@ -357,7 +357,7 @@ assert_contains "E2E outputs: comment_url задан" "comment_url=https://githu
 assert_contains "E2E outputs: многострочный heredoc response" "response<<AI_HELPER_EOF_" "$e2e_content"
 assert_contains "E2E outputs: отправитель в заголовке" "## AI Issue Helper (deepseek)" "$e2e_content"
 assert_contains "E2E outputs: есть текст ответа" "Строка 2" "$e2e_content"
-assert_contains "E2E outputs: провайдер вынесен в подвал" "_Провайдер:" "$e2e_content"
+assert_contains "E2E outputs: провайдер вынесен в подвал" "| Провайдер:" "$e2e_content"
 assert_not_contains "E2E outputs: без скрытого HTML-маркера" "<!-- ai-issue-helper:" "$e2e_content"
 
 # --- тесты пустых GH_TOKEN, provider и api_key в main.sh ---
