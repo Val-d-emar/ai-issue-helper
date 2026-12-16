@@ -11,6 +11,9 @@ readonly AI_MARKER_DISCUSSION="<!-- ai-issue-helper:kind=discussion -->"
 # --- аркер запрошенных файлов и глобальные результаты для main.sh ---
 # shellcheck disable=SC2034
 readonly AI_REQ_FILES_MARKER_PREFIX="<!-- ai-issue-helper:requested_files="
+# --- маркер сессионно одобренных файлов ---
+# shellcheck disable=SC2034
+readonly AI_APPROVED_FILES_MARKER_PREFIX="<!-- ai-issue-helper:approved_files="
 # shellcheck disable=SC2034
 RESOLVED_BRANCH=""
 # shellcheck disable=SC2034
@@ -492,6 +495,43 @@ extract_requested_files_from_comments() {
 
   # 2) Фоллбэк: парсим секцию запроса файлов в последнем комментарии бота
   extract_valid_paths_from_tree "$last_ai_body" "$valid_paths"
+}
+
+# --- сбор всех ранее одобренных файлов из истории комментариев бота ---
+extract_cumulative_approved_files() {
+  local comments_json="$1"
+  local valid_paths="$2"
+
+  if [[ -z "$comments_json" || -z "$valid_paths" ]]; then
+    return 0
+  fi
+
+  local all_markers
+  all_markers="$(printf '%s' "$comments_json" | jq -r --arg p "$AI_APPROVED_FILES_MARKER_PREFIX" '
+    [.[] | select((.body // "") | contains($p)) | .body] | join("\n")
+  ' 2>/dev/null || true)"
+
+  if [[ -z "$all_markers" ]]; then
+    return 0
+  fi
+
+  local marker_lines
+  marker_lines="$(grep -F "$AI_APPROVED_FILES_MARKER_PREFIX" <<<"$all_markers" || true)"
+  if [[ -z "$marker_lines" ]]; then
+    return 0
+  fi
+
+  local raw_combined="" line
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    local part="${line#*"${AI_APPROVED_FILES_MARKER_PREFIX}"}"
+    part="${part%%-->*}"
+    raw_combined+="${raw_combined:+,}${part}"
+  done <<<"$marker_lines"
+
+  local nl_list
+  nl_list="$(printf '%s' "$raw_combined" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  extract_valid_paths_from_tree "$nl_list" "$valid_paths"
 }
 
 fetch_approved_files_content() {
