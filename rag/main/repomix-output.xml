@@ -364,6 +364,9 @@ readonly AI_MARKER_DISCUSSION="<!-- ai-issue-helper:kind=discussion -->"
 # --- аркер запрошенных файлов и глобальные результаты для main.sh ---
 # shellcheck disable=SC2034
 readonly AI_REQ_FILES_MARKER_PREFIX="<!-- ai-issue-helper:requested_files="
+# --- маркер сессионно одобренных файлов ---
+# shellcheck disable=SC2034
+readonly AI_APPROVED_FILES_MARKER_PREFIX="<!-- ai-issue-helper:approved_files="
 # shellcheck disable=SC2034
 RESOLVED_BRANCH=""
 # shellcheck disable=SC2034
@@ -847,6 +850,43 @@ extract_requested_files_from_comments() {
   extract_valid_paths_from_tree "$last_ai_body" "$valid_paths"
 }
 
+# --- сбор всех ранее одобренных файлов из истории комментариев бота ---
+extract_cumulative_approved_files() {
+  local comments_json="$1"
+  local valid_paths="$2"
+
+  if [[ -z "$comments_json" || -z "$valid_paths" ]]; then
+    return 0
+  fi
+
+  local all_markers
+  all_markers="$(printf '%s' "$comments_json" | jq -r --arg p "$AI_APPROVED_FILES_MARKER_PREFIX" '
+    [.[] | select((.body // "") | contains($p)) | .body] | join("\n")
+  ' 2>/dev/null || true)"
+
+  if [[ -z "$all_markers" ]]; then
+    return 0
+  fi
+
+  local marker_lines
+  marker_lines="$(grep -F "$AI_APPROVED_FILES_MARKER_PREFIX" <<<"$all_markers" || true)"
+  if [[ -z "$marker_lines" ]]; then
+    return 0
+  fi
+
+  local raw_combined="" line
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    local part="${line#*"${AI_APPROVED_FILES_MARKER_PREFIX}"}"
+    part="${part%%-->*}"
+    raw_combined+="${raw_combined:+,}${part}"
+  done <<<"$marker_lines"
+
+  local nl_list
+  nl_list="$(printf '%s' "$raw_combined" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  extract_valid_paths_from_tree "$nl_list" "$valid_paths"
+}
+
 fetch_approved_files_content() {
   local repo="$1"
   local branch="$2"
@@ -1140,7 +1180,12 @@ main() {
       join("\n\n---\n\n")
     ')"
     safe_comments="$(sanitize_text "$raw_comments")"
-    safe_comments="$(truncate_text "$safe_comments" 24000)"
+    # --- адаптивный бюджет истории переписки ---
+    local comments_budget=$((max_context_chars * 20 / 100))
+    if ((comments_budget < 30000)); then
+      comments_budget=30000
+    fi
+    safe_comments="$(truncate_text "$safe_comments" "$comments_budget")"
   fi
 
   # Считаем остаток единого окна после обязательной части (задача + переписка + инструкции)
@@ -1151,15 +1196,33 @@ main() {
     rem_chars=0
   fi
 
-  # 6.1. Обработка ?allow / ?disallow и добор разрешённых файлов (высший приоритет среди контекста)
+  # 6.1. Обработка ?allow / ?disallow и сессионный добор разрешённых файлов
   local files_decision="none" approved_paths="" safe_approved_files="" files_note=""
   if [[ "$mode" == "discussion" ]]; then
     files_decision="$(detect_files_decision "$new_comment_body" "$allow_tag" "$disallow_tag")"
-    if [[ "$files_decision" == "allow" ]]; then
-      approved_paths="$(extract_valid_paths_from_tree "$new_comment_body" "$valid_paths")"
-      if [[ -z "$approved_paths" ]]; then
-        approved_paths="$(extract_requested_files_from_comments "$comments_json" "$valid_paths")"
+
+    if [[ "$files_decision" == "disallow" ]]; then
+      # Пользователь явно отозвал доступ: сбрасываем список файлов
+      approved_paths=""
+    else
+      # Собираем ранее одобренные файлы из всей истории задачи
+      local prior_approved=""
+      prior_approved="$(extract_cumulative_approved_files "$comments_json" "$valid_paths")"
+
+      if [[ "$files_decision" == "allow" ]]; then
+        # В свежем комментарии есть ?allow: проверяем, указаны ли новые пути
+        local new_approved=""
+        new_approved="$(extract_valid_paths_from_tree "$new_comment_body" "$valid_paths")"
+        if [[ -z "$new_approved" ]]; then
+          new_approved="$(extract_requested_files_from_comments "$comments_json" "$valid_paths")"
+        fi
+        # Объединяем ранее одобренные и новые пути без дубликатов
+        approved_paths="$(printf '%s\n%s' "$prior_approved" "$new_approved" | awk 'NF && !seen[$0]++')"
+      else
+        # В свежем комментарии нет ни ?allow, ни ?disallow — сохраняем ранее выданные разрешения!
+        approved_paths="$prior_approved"
       fi
+
       if [[ -n "$approved_paths" ]]; then
         local files_budget=$((max_context_chars * 45 / 100))
         if ((files_budget > rem_chars)); then
@@ -1176,7 +1239,7 @@ main() {
           rem_chars=$((rem_chars - ${#safe_approved_files}))
           if ((rem_chars < 0)); then rem_chars=0; fi
         fi
-      else
+      elif [[ "$files_decision" == "allow" ]]; then
         files_note="Пользователь указал \`${allow_tag}\`, но в комментарии и прошлом запросе не найдено валидных файлов в ветке \`${target_branch}\`."
       fi
     fi
@@ -1255,7 +1318,8 @@ ${safe_approved_files}"
 3. Пиши лаконично, структурированно (Markdown), ориентируйся на практическую разработку.
 4. Имена файлов, модулей, классов, API и команд оставляй на языке оригинала (не переводи).
 5. Если приводишь примеры Markdown-файлов, содержащие блоки кода с тремя бэктиками, используй для внешнего блока четыре бэктика (\`\`\`\`markdown ... \`\`\`\`), чтобы разметка не закрывалась раньше времени.
-6. Если для точной постановки или декомпозиции критически не хватает 1–4 конкретных файлов (и не стоит запрет ${disallow_tag}), оцени их размер по дереву файлов и в самом конце ответа оформи блок ровно в таком формате:
+6. Если часть файлов уже загружена в секцию «Статус доступа к файлам», они доступны для анализа: НЕ запрашивай к ним доступ повторно.
+7. Если для точной постановки или декомпозиции критически не хватает других конкретных файлов (и не стоит запрет ${disallow_tag}), оцени их размер по дереву файлов и в самом конце ответа оформи блок ровно в таком формате:
 ### Запрос доступа к файлам
 Удалите лишние строки и ответьте с тегом \`${allow_tag}\` (или \`${disallow_tag}\`, чтобы продолжить без чтения файлов):
 - \`путь/к/файлу\`
@@ -1388,7 +1452,15 @@ EOF
     fi
   fi
 
-  final_body="${public_body}"$'\n\n'"${marker}${req_files_marker}"
+  # --- сохраняем маркер сессионно одобренных файлов для следующих шагов беседы ---
+  local approved_files_marker=""
+  if [[ -n "$approved_paths" ]]; then
+    local app_csv
+    app_csv="$(printf '%s' "$approved_paths" | tr '\n' ',' | sed 's/,$//')"
+    approved_files_marker=$'\n'"${AI_APPROVED_FILES_MARKER_PREFIX}${app_csv} -->"
+  fi
+
+  final_body="${public_body}"$'\n\n'"${marker}${req_files_marker}${approved_files_marker}"
 
   post_issue_comment "$repo" "$issue_number" "$final_body"
   set_output "executed" "true"
